@@ -33,7 +33,7 @@ public static class CombatDecision
     private static readonly HookCache s_hooks = new HookCache();
 
     /// <summary>SpireHost.Driver.Combat/CombatHandler.cs Enumerate (single seat): Ready, or the engine-wide reason.</summary>
-    public static NotReady Enumerate(CombatManager cm, RunManager rm, Player player, CombatContext info, Decision d)
+    public static NotReady Enumerate(CombatManager cm, RunManager rm, Player player, CombatContext info, Decision d, bool localAdviceOnly)
     {
         NotReady engine = CombatReadiness.Engine(cm, rm, out CombatState? state);
         if (engine != NotReady.Ready)
@@ -71,7 +71,7 @@ public static class CombatDecision
             {
                 return why;
             }
-            EnumerateSeat(rm, info, seat, d);
+            EnumerateSeat(rm, info, seat, d, localAdviceOnly);
         }
         finally
         {
@@ -80,7 +80,7 @@ public static class CombatDecision
         return NotReady.Ready;
     }
 
-    private static void EnumerateSeat(RunManager rm, CombatContext info, CombatSeatInfo seat, Decision d)
+    private static void EnumerateSeat(RunManager rm, CombatContext info, CombatSeatInfo seat, Decision d, bool localAdviceOnly)
     {
         int s = seat.Seat;
         Player player = seat.Player;
@@ -112,6 +112,8 @@ public static class CombatDecision
                         }
                     }
                     break;
+                case TargetType.AnyAlly or TargetType.AnyPlayer when localAdviceOnly:
+                    break;
                 case TargetType.AnyAlly:
                     for (int c = 0; c < allyCount; c++)
                     {
@@ -139,14 +141,17 @@ public static class CombatDecision
             bool discardable = false;
             if (potion != null && beltOpen && !potion.IsQueued)
             {
-                discardable = true;
                 GameRef slot = GameRef.OfPotionSlot(player, i);
-                d.Add(Verb.DiscardPotion, s, slot);
+                if (!localAdviceOnly)
+                {
+                    discardable = true;
+                    d.Add(Verb.DiscardPotion, s, slot);
+                }
                 PotionUsage usage = potion.Usage;
                 if ((usage == PotionUsage.CombatOnly || usage == PotionUsage.AnyTime) && potion.PassesCustomUsabilityCheck)
                 {
                     int before = d.Actions.Count;
-                    AddPotionUses(info, d, s, player, potion, slot);
+                    AddPotionUses(info, d, s, player, potion, slot, localAdviceOnly);
                     usable = d.Actions.Count > before;
                 }
             }
@@ -156,7 +161,7 @@ public static class CombatDecision
         d.Add(Verb.EndTurn, s);
     }
 
-    private static void AddPotionUses(CombatContext info, Decision d, int s, Player player, PotionModel potion, GameRef slot)
+    private static void AddPotionUses(CombatContext info, Decision d, int s, Player player, PotionModel potion, GameRef slot, bool localAdviceOnly)
     {
         Creature self = player.Creature;
         List<Creature> creatures = info.Creatures;
@@ -174,7 +179,7 @@ public static class CombatDecision
                 }
                 break;
             case TargetType.AnyPlayer:
-                if (potion.CanThrowAtAlly())
+                if (!localAdviceOnly && potion.CanThrowAtAlly())
                 {
                     for (int c = 0; c < allyCount; c++)
                     {
@@ -358,20 +363,21 @@ public static class RoomDecisions
     /// NCardRewardSelectionScreen holds the cards and the alternatives it shows (RefreshOptions regenerates them after a
     /// reroll, so a REROLL that is no longer generated is not among them - the host filters the same).
     /// </summary>
-    public static void CardReward(CardReward reward, IReadOnlyList<CardCreationResult> options, IReadOnlyList<CardRewardAlternative> shown,
+    public static void CardReward(CardReward? reward, IReadOnlyList<CardCreationResult> options, IReadOnlyList<CardRewardAlternative> shown,
         CardRewardContext context, List<CardRewardAlternative> exposed, Decision d)
     {
         exposed.Clear();
         for (int k = 0; k < shown.Count; k++)
         {
             CardRewardAlternative alt = shown[k];
-            if (alt.OptionId == "REROLL" && !reward.CanReroll)
+            if (string.Equals(alt.OptionId, "REROLL", StringComparison.OrdinalIgnoreCase) && reward?.CanReroll == false)
             {
                 continue;
             }
             exposed.Add(alt);
         }
-        context.Reward = reward;
+        context.CanSkip = reward?.CanSkip ?? exposed.Exists(alt => string.Equals(alt.OptionId, "SKIP", StringComparison.OrdinalIgnoreCase));
+        context.CanReroll = reward?.CanReroll ?? exposed.Exists(alt => string.Equals(alt.OptionId, "REROLL", StringComparison.OrdinalIgnoreCase));
         context.Options = options;
         context.Alternatives = exposed;
         d.Reset(DecisionKind.CardReward, null, actingSeat: 0, context: context);
@@ -479,7 +485,7 @@ public static class RoomDecisions
     }
 
     /// <summary>SpireHost.Driver.Events/EventRoomHandler.cs Step (single seat, not a FakeMerchant shop).</summary>
-    public static bool Event(EventModel ev, Player owner, EventContext context, Decision d)
+    public static bool Event(EventModel ev, Player owner, EventContext context, Decision d, Func<EventOption, bool, bool>? isAvailable = null)
     {
         context.BeginPage(ev);
         context.SeatVotes.Clear();
@@ -500,7 +506,7 @@ public static class RoomDecisions
             {
                 continue;
             }
-            if (o.WasChosen && o.DisableOnChosen)
+            if ((o.WasChosen && o.DisableOnChosen) || isAvailable?.Invoke(o, willKill) == false)
             {
                 continue;
             }

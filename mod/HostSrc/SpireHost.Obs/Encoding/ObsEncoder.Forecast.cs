@@ -366,8 +366,8 @@ public sealed partial class ObsEncoder
                                 {
                                     continue;
                                 }
-                                LocalContext.NetId = _run.Players[s].NetId;
-                                decimal mod = _hooks.ModifyDamage(_run, _cs, _run.Players[s].Creature, enemy, seAmt, ValueProp.Move, null, null, ModifyDamageHookType.All, CardPreviewMode.None);
+                                LocalContext.NetId = _ctx.Players[s].NetId;
+                                decimal mod = _hooks.ModifyDamage(_run, _cs, _ctx.Players[s].Creature, enemy, seAmt, ValueProp.Move, null, null, ModifyDamageHookType.All, CardPreviewMode.None);
                                 row[ForecastC.DmgSeat0 + s] = Math.Max(0, (int)mod);
                             }
                         }

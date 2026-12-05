@@ -20,7 +20,7 @@ public sealed partial class ObsEncoder
 
     private void EncodeOwnedRelicsAndPotions()
     {
-        IReadOnlyList<Player> players = _run.Players;
+        IReadOnlyList<Player> players = _ctx.Players;
         for (int s = 0; s < _nSeats; s++)
         {
             IReadOnlyList<RelicModel> relics = players[s].Relics;
@@ -187,7 +187,7 @@ public sealed partial class ObsEncoder
 
     private void EncodeOrbsAndArrows()
     {
-        IReadOnlyList<Player> players = _run.Players;
+        IReadOnlyList<Player> players = _ctx.Players;
         for (int s = 0; s < _nSeats; s++)
         {
             PlayerCombatState? pcs = players[s].PlayerCombatState;

@@ -159,7 +159,7 @@ public sealed partial class ObsEncoder
         _ctx = ctx;
         _run = ctx.Run;
         _d = d;
-        _nSeats = _run.Players.Count;
+        _nSeats = _ctx.Players.Count;
         CombatManager cm = CombatManager.Instance;
         _inCombat = cm.IsInProgress && _run.CurrentRoom is CombatRoom;
         _cs = _inCombat ? ((CombatRoom)_run.CurrentRoom!).CombatState : null;
@@ -351,7 +351,7 @@ public sealed partial class ObsEncoder
         {
             return -1;
         }
-        IReadOnlyList<Player> players = _run.Players;
+        IReadOnlyList<Player> players = _ctx.Players;
         for (int i = 0; i < players.Count; i++)
         {
             if (ReferenceEquals(players[i], p))
@@ -397,13 +397,13 @@ public sealed partial class ObsEncoder
             g[Gl.CombatRound] = cs.RoundNumber;
             g[Gl.CombatSide] = Enum(Ev.CombatSide, (int)cs.CurrentSide);
             int phaseSeat = actingSeat >= 0 ? actingSeat : 0;
-            PlayerCombatState? pcs = phaseSeat < _nSeats ? run.Players[phaseSeat].PlayerCombatState : null;
+            PlayerCombatState? pcs = phaseSeat < _nSeats ? _ctx.Players[phaseSeat].PlayerCombatState : null;
             g[Gl.PlayerPhase] = pcs == null ? 0 : Enum(Ev.PlayerTurnPhase, (int)pcs.Phase);
         }
         int alive = 0;
         for (int s = 0; s < _nSeats; s++)
         {
-            if (run.Players[s].Creature.IsAlive)
+            if (_ctx.Players[s].Creature.IsAlive)
             {
                 alive++;
             }
@@ -462,7 +462,7 @@ public sealed partial class ObsEncoder
         }
         for (int s = 0; s < _nSeats; s++)
         {
-            Player p = _run.Players[s];
+            Player p = _ctx.Players[s];
             Creature c = p.Creature;
             int r = _w.AddRow(T.Seats);
             Span<int> row = _w.Row(T.Seats, r);

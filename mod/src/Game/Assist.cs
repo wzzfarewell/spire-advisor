@@ -53,9 +53,16 @@ public static class Assist
 
     public static long Applied, Failed;
 
+    internal static bool CanApply(Decision decision)
+    {
+        RunState? activeRun = RunManager.Instance?.DebugOnlyGetState();
+        return decision.Episode is { IsReadOnly: false } episode && ReferenceEquals(episode.Run, activeRun)
+            && !Scanner.IsMultiplayerRun(activeRun);
+    }
+
     public static void Apply(Decision d, int index)
     {
-        if (Running)
+        if (Running || !CanApply(d))
         {
             return;
         }

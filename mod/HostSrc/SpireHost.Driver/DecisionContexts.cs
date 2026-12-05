@@ -309,7 +309,8 @@ public sealed class RewardContext
 
 public sealed class CardRewardContext
 {
-    public CardReward Reward = null!;
+    public bool CanSkip;
+    public bool CanReroll;
     public IReadOnlyList<CardCreationResult> Options = Array.Empty<CardCreationResult>();
 
     /// <summary>

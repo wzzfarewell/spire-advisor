@@ -429,7 +429,7 @@ public sealed partial class ObsEncoder
             LocText.PrintedVars(null, o.Description, _locVars);
             if (o is HealRestSiteOption)
             {
-                int healAmt = (int)HealRestSiteOption.GetHealAmount(_run.Players[seat]);
+                int healAmt = (int)HealRestSiteOption.GetHealAmount(_ctx.Players[seat]);
                 bool replaced = false;
                 for (int k = 0; k < _locVars.Count; k++)
                 {
@@ -496,8 +496,7 @@ public sealed partial class ObsEncoder
     private void CardRewardOptions(CardRewardContext cr, int seat)
     {
         ResetOptionMap();
-        CardReward reward = cr.Reward;
-        _w.Global[Gl.CardRewardFlags] = (reward.CanSkip ? 1 : 0) | (reward.CanReroll ? 2 : 0);
+        _w.Global[Gl.CardRewardFlags] = (cr.CanSkip ? 1 : 0) | (cr.CanReroll ? 2 : 0);
         IReadOnlyList<CardCreationResult> options = cr.Options;
         if (_offerCardRow.Length < options.Count)
         {

@@ -765,6 +765,8 @@ class GameTrackers:
     pending_frame: Frame | None = None
     pending_sample: Sample | None = None
     pending_recommended: int | None = None
+    pending_history: PublicHistory | None = None
+    pending_cycle: CycleBan | None = None
     last_key: tuple[int, int] | None = None
     last_response: dict[str, Any] | None = None
 
@@ -773,11 +775,16 @@ class GameTrackers:
             self.history.clear()
         if self.cycle is not None:
             self.cycle.clear()
+        self.clear_pending()
+        self.last_key = None
+        self.last_response = None
+
+    def clear_pending(self) -> None:
         self.pending_frame = None
         self.pending_sample = None
         self.pending_recommended = None
-        self.last_key = None
-        self.last_response = None
+        self.pending_history = None
+        self.pending_cycle = None
 
 
 class AdvisorEngine:
@@ -967,6 +974,7 @@ class AdvisorEngine:
             return {
                 "ok": True,
                 "server": "advisor/1",
+                "multiplayer_history": True,
                 "model": m.summary(),
                 "device": str(m.device),
                 "vocab_hash": int(m.vocab.hash),
@@ -1075,6 +1083,28 @@ class AdvisorEngine:
             self.mark_failed_ckpt(target_res)
             return m
 
+    def _record_multiplayer_action(
+        self, state: GameTrackers, game: str, episode: int, step: int, action: int
+    ) -> bool:
+        frame, sample = state.pending_frame, state.pending_sample
+        if frame is None or sample is None or (frame.episode_id, frame.step_id) != (episode, step):
+            return False
+        hist, cycle = state.pending_history, state.pending_cycle
+        state.clear_pending()
+        if not 0 <= action < frame.n_actions or (cycle is not None and action in cycle.active_bans):
+            if state.history is not None:
+                state.history.clear()
+            if state.cycle is not None:
+                state.cycle.clear()
+            return True
+        if hist is not None:
+            hist.record(frame, sample, action)
+        if cycle is not None:
+            cycle.record(frame, action)
+        state.history, state.cycle = hist, cycle
+        self.ux_guard.observe_action(game, frame, action)
+        return False
+
     def infer(
         self,
         *,
@@ -1083,6 +1113,7 @@ class AdvisorEngine:
         frame_bytes: bytes,
         prev_action: int = -1,
         peek: bool = False,
+        prev_step: int | None = None,
     ) -> dict[str, Any]:
         if isinstance(req_id, bool) or not isinstance(req_id, int):
             raise ValueError(f"'id' must be an int, got {req_id!r}")
@@ -1092,6 +1123,8 @@ class AdvisorEngine:
             raise ValueError(f"'prev_action' must be an int, got {prev_action!r}")
         if not isinstance(peek, bool):
             raise ValueError(f"'peek' must be a bool, got {peek!r}")
+        if prev_step is not None and (type(prev_step) is not int or prev_step < -1):
+            raise ValueError("'prev_step' must be a nonnegative source step or -1 for a refresh")
         if not frame_bytes:
             raise ValueError("empty OBS frame payload")
 
@@ -1138,8 +1171,11 @@ class AdvisorEngine:
             if not peek and state.last_key == key and state.last_response is not None:
                 return {**state.last_response, "id": req_id}
 
+            multiplayer = prev_step is not None
             trackers_reset = False
-            if not peek and state.pending_frame is not None:
+            if prev_step is not None and prev_step >= 0:
+                trackers_reset = self._record_multiplayer_action(state, game, frame.episode_id, prev_step, prev_action)
+            if not multiplayer and not peek and state.pending_frame is not None:
                 pf = state.pending_frame
                 ps = state.pending_sample
                 assert ps is not None
@@ -1175,16 +1211,16 @@ class AdvisorEngine:
                 ):
                     self.ux_guard.observe_action(game, pf, state.pending_recommended)
 
-                state.pending_frame = None
-                state.pending_sample = None
-                state.pending_recommended = None
+                state.clear_pending()
 
             t_enc0 = time.perf_counter_ns()
             enc = m.tok.encode_batch([frame], sort=True)
             samples = enc.samples()
             sample = samples[0]
 
-            if peek:
+            if peek or multiplayer:
+                # Refreshes must observe on a copy. Only an acknowledged local action
+                # can promote the corresponding snapshot into the committed history.
                 hist = None if state.history is None else state.history.fork()
                 cyc = _snapshot_cycle(state.cycle)
             else:
@@ -1266,7 +1302,7 @@ class AdvisorEngine:
                         frame,
                         zm_base,
                         orig_action=orig_action,
-                        peek=peek,
+                        peek=peek or multiplayer,
                         observe=False,
                         preinfer_fn=_preinfer_card_reward,
                     )
@@ -1370,6 +1406,9 @@ class AdvisorEngine:
                     state.pending_frame = frame
                     state.pending_sample = sample
                     state.pending_recommended = ux_res.chosen
+                    if multiplayer:
+                        state.pending_history = hist
+                        state.pending_cycle = cyc
                     state.last_key = key
                     state.last_response = resp
 
@@ -1377,14 +1416,12 @@ class AdvisorEngine:
             except Exception:
                 # Roll back live trackers on any mid-infer failure so the next call does not
                 # hit CycleBan/PublicHistory 'record before observing again' and brick the session.
-                if not peek:
+                if not peek and not multiplayer:
                     if state.cycle is not None:
                         state.cycle.clear()
                     if state.history is not None:
                         state.history.clear()
-                    state.pending_frame = None
-                    state.pending_sample = None
-                    state.pending_recommended = None
+                    state.clear_pending()
                 raise
 
     def handle_request(self, header: Mapping[str, Any], frame_bytes: bytes) -> dict[str, Any]:
@@ -1404,6 +1441,7 @@ class AdvisorEngine:
                 frame_bytes=frame_bytes,
                 prev_action=header.get("prev_action", -1),
                 peek=header.get("peek", False),
+                prev_step=header.get("prev_step"),
             )
         if op == "reload":
             if frame_bytes:

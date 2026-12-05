@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
@@ -15,6 +16,10 @@ public sealed class Request
     public JsonObject Header = new JsonObject();
     public byte[] Frame = Array.Empty<byte>();
     public long Serial;
+    public int Episode;
+    public bool PreservePredecessor;
+    public bool RetryOnDisconnect;
+    public bool RequiresMultiplayerHistory;
 }
 
 /// <summary>
@@ -24,6 +29,7 @@ public sealed class Request
 /// </summary>
 public sealed class AdvisorClient : IDisposable
 {
+    internal const string MultiplayerHistoryUnsupported = "multiplayer_history_unsupported";
     private readonly string _host;
     private readonly int _port;
     private readonly Thread _thread;
@@ -32,9 +38,13 @@ public sealed class AdvisorClient : IDisposable
     private readonly AutoResetEvent _reconnectWake = new AutoResetEvent(false);
     private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
     private TcpClient? _activeTcp;
+    private int _inFlightEpisode = -1;
+    private int _finishedEpisode = -1;
+    private readonly Queue<Request> _orderedRequests = new Queue<Request>();
     private Request? _pending;
     private JsonObject? _reply;
     private long _replySerial;
+    private int _replyEpisode;
     private volatile JsonObject? _hello;
     private int _connectGeneration;
     private volatile bool _stop;
@@ -62,9 +72,64 @@ public sealed class AdvisorClient : IDisposable
         if (_stop) return;
         lock (_lock)
         {
-            _pending = r;
+            if (r.Episode <= _finishedEpisode)
+            {
+                return;
+            }
+            if (r.PreservePredecessor)
+            {
+                // Keep the source frame and the request that commits its action in wire order.
+                if (_pending != null)
+                {
+                    _orderedRequests.Enqueue(_pending);
+                    _pending = null;
+                }
+                _orderedRequests.Enqueue(r);
+            }
+            else
+            {
+                _pending = r;
+            }
         }
         try { _wake.Set(); } catch (ObjectDisposedException) { }
+    }
+
+    public void EndEpisodesThrough(int episode)
+    {
+        TcpClient? interrupted = null;
+        lock (_lock)
+        {
+            if (episode <= _finishedEpisode)
+            {
+                return;
+            }
+            _finishedEpisode = episode;
+            int queued = _orderedRequests.Count;
+            for (int i = 0; i < queued; i++)
+            {
+                Request request = _orderedRequests.Dequeue();
+                if (request.Episode > episode)
+                {
+                    _orderedRequests.Enqueue(request);
+                }
+            }
+            if (_pending?.Episode <= episode)
+            {
+                _pending = null;
+            }
+            if (_replyEpisode <= episode)
+            {
+                _reply = null;
+            }
+            if (_inFlightEpisode >= 0 && _inFlightEpisode <= episode)
+            {
+                interrupted = _activeTcp;
+                _activeTcp = null;
+                _inFlightEpisode = -1;
+            }
+        }
+        interrupted?.Dispose();
+        WakeReconnect();
     }
 
     /// <summary>Signals the client to exit reconnect backoff early and attempt reconnecting immediately.</summary>
@@ -75,12 +140,13 @@ public sealed class AdvisorClient : IDisposable
     }
 
     /// <summary>The newest reply not taken yet, with the serial of its request.</summary>
-    public JsonObject? TakeReply(out long serial)
+    public JsonObject? TakeReply(out long serial, out int episode)
     {
         lock (_lock)
         {
             JsonObject? r = _reply;
             serial = _replySerial;
+            episode = _replyEpisode;
             _reply = null;
             return r;
         }
@@ -88,6 +154,7 @@ public sealed class AdvisorClient : IDisposable
 
     private void Run()
     {
+        Request? retryOrdered = null;
         while (!_stop)
         {
             try
@@ -119,6 +186,8 @@ public sealed class AdvisorClient : IDisposable
                         ["client"] = "SpireAdvisor/" + Entry.Version,
                     };
                     JsonObject hello = Exchange(s, helloReq, Array.Empty<byte>());
+                    bool multiplayerHistory = hello["multiplayer_history"] is JsonValue capability
+                        && capability.TryGetValue<bool>(out bool supported) && supported;
 
                     // Publish Hello and Connected BEFORE incrementing ConnectGeneration (full memory barrier)
                     // so main-thread observers never see a new generation while Connected is still false.
@@ -129,14 +198,34 @@ public sealed class AdvisorClient : IDisposable
 
                     while (!_stop)
                     {
-                        Request? r = null;
+                        Request? r;
                         lock (_lock)
                         {
-                            if (_pending != null)
+                            if (!ReferenceEquals(_activeTcp, tcp))
+                            {
+                                break;
+                            }
+                            if (retryOrdered?.Episode <= _finishedEpisode)
+                            {
+                                retryOrdered = null;
+                            }
+                            r = retryOrdered;
+                            if (r == null && _orderedRequests.Count != 0)
+                            {
+                                r = retryOrdered = _orderedRequests.Dequeue();
+                            }
+                            else if (r == null && _pending != null)
                             {
                                 r = _pending;
                                 _pending = null;
+                                // A later action can reference this frame even if it is
+                                // still in flight when the connection drops.
+                                if (r.RetryOnDisconnect)
+                                {
+                                    retryOrdered = r;
+                                }
                             }
+                            _inFlightEpisode = r?.Episode ?? -1;
                         }
                         if (r == null)
                         {
@@ -147,11 +236,19 @@ public sealed class AdvisorClient : IDisposable
                             _wake.WaitOne(250);
                             continue;
                         }
-                        JsonObject reply = Exchange(s, r.Header, r.Frame);
+                        JsonObject reply = r.RequiresMultiplayerHistory && !multiplayerHistory
+                            ? new JsonObject { ["ok"] = false, ["error"] = MultiplayerHistoryUnsupported }
+                            : Exchange(s, r.Header, r.Frame);
+                        retryOrdered = null;
                         lock (_lock)
                         {
-                            _reply = reply;
-                            _replySerial = r.Serial;
+                            _inFlightEpisode = -1;
+                            if (ReferenceEquals(_activeTcp, tcp) && r.Episode > _finishedEpisode)
+                            {
+                                _reply = reply;
+                                _replySerial = r.Serial;
+                                _replyEpisode = r.Episode;
+                            }
                         }
                     }
                 }
@@ -162,6 +259,7 @@ public sealed class AdvisorClient : IDisposable
                         if (ReferenceEquals(_activeTcp, tcp))
                         {
                             _activeTcp = null;
+                            _inFlightEpisode = -1;
                         }
                     }
                 }

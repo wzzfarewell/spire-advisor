@@ -61,13 +61,7 @@ public static class UiLocator
             case Verb.UsePotion:
             case Verb.DiscardPotion:
             {
-                NRun? nrun = NRun.Instance;
-                IReadOnlyList<MegaCrit.Sts2.Core.Nodes.Potions.NPotionHolder>? holders =
-                    nrun != null && GodotObject.IsInstanceValid(nrun) ? nrun.GlobalUi?.TopBar?.PotionContainer?.Holders : null;
-                if (holders != null && a.Source.Index >= 0 && a.Source.Index < holders.Count)
-                {
-                    Add(into, holders[a.Source.Index], 0);
-                }
+                Add(into, PotionHolder(a.Source.Index), 0);
                 Add(into, CreatureNode(a.Target), 1);
                 return;
             }
@@ -102,21 +96,7 @@ public static class UiLocator
                 Add(into, a.Verb == Verb.Proceed ? rs._proceedButton : Assist.FindAll<NRewardButton>(rs).FirstOrDefault(b => GodotObject.IsInstanceValid(b) && b.Reward == a.Source.Reward), 0);
                 return;
             case DecisionKind.CardReward when topValid && top is NCardRewardSelectionScreen cr:
-                if (a.Verb == Verb.PickOfferCard)
-                {
-                    Add(into, cr._cardRow != null && GodotObject.IsInstanceValid(cr._cardRow)
-                        ? Assist.FindAll<NCardHolder>(cr._cardRow).FirstOrDefault(h => GodotObject.IsInstanceValid(h) && !h.IsQueuedForDeletion() && h.CardModel == a.Source.Card)?.Hitbox
-                        : null, 0);
-                }
-                else
-                {
-                    int k = IndexOf(cr._extraOptions, a.Source.Object);
-                    if (cr._rewardAlternativesContainer != null && GodotObject.IsInstanceValid(cr._rewardAlternativesContainer))
-                    {
-                        List<NCardRewardAlternativeButton> alts = Assist.FindAll<NCardRewardAlternativeButton>(cr._rewardAlternativesContainer).Where(b => GodotObject.IsInstanceValid(b) && !b.IsQueuedForDeletion()).ToList();
-                        Add(into, k >= 0 && k < alts.Count ? alts[k] : null, 0);
-                    }
-                }
+                Add(into, CardRewardControl(cr, a), 0);
                 return;
             case DecisionKind.CardSelect:
                 CardSelect(a, selKind, picked, selection, topValid ? top : null, into);
@@ -161,17 +141,7 @@ public static class UiLocator
                 return;
             }
             case DecisionKind.Bundle when topValid && top is NChooseABundleSelectionScreen bs:
-                if (bs._bundlePreviewContainer != null && GodotObject.IsInstanceValid(bs._bundlePreviewContainer) && bs._bundlePreviewContainer.Visible)
-                {
-                    bool same = a.Verb == Verb.ChooseOption && bs._selectedBundle != null && ReferenceEquals(bs._selectedBundle.Bundle, a.Source.Object);
-                    Add(into, same ? bs._previewConfirmButton : bs._previewCancelButton, 0);
-                }
-                else
-                {
-                    Add(into, a.Verb == Verb.Skip
-                        ? bs._skipButton
-                        : Assist.FindAll<NCardBundle>(bs).FirstOrDefault(b => GodotObject.IsInstanceValid(b) && ReferenceEquals(b.Bundle, a.Source.Object))?.Hitbox, 0);
-                }
+                Add(into, BundleControl(bs, a), 0);
                 return;
             case DecisionKind.Crystal when topValid && top is NCrystalSphereScreen cs:
             {
@@ -317,14 +287,66 @@ public static class UiLocator
         if (inv != null && inv.IsOpen)
         {
             // the slot's click area: the slot root's own rect does not match the card / relic / potion drawn in it
-            Add(into, Assist.FindAll<NMerchantSlot>(inv).FirstOrDefault(s => GodotObject.IsInstanceValid(s) && ReferenceEquals(s.Entry, a.Source.Object))?.Hitbox, 0);
+            Add(into, MerchantEntryHitbox(inv, a.Source.Object), 0);
             return;
         }
         // the inventory is closed: the merchant opens it
         Add(into, room != null ? room.MerchantButton : fake?.MerchantButton, 0);
     }
 
-    private static Control? HandHolder(CardModel card)
+    internal static Control? CardRewardControl(NCardRewardSelectionScreen screen, LegalAction action)
+    {
+        if (action.Verb == Verb.PickOfferCard)
+        {
+            return screen._cardRow != null && GodotObject.IsInstanceValid(screen._cardRow)
+                ? Assist.FindAll<NCardHolder>(screen._cardRow).FirstOrDefault(holder =>
+                    Assist.Clickable(holder) && holder._isClickable
+                    && ReferenceEquals(holder.CardModel, action.Source.Card))?.Hitbox
+                : null;
+        }
+        int index = IndexOf(screen._extraOptions, action.Source.Object);
+        if (index < 0 || screen._rewardAlternativesContainer == null
+            || !GodotObject.IsInstanceValid(screen._rewardAlternativesContainer))
+        {
+            return null;
+        }
+        return Assist.FindAll<NCardRewardAlternativeButton>(screen._rewardAlternativesContainer)
+            .Where(button => GodotObject.IsInstanceValid(button) && !button.IsQueuedForDeletion())
+            .ElementAtOrDefault(index);
+    }
+
+    internal static bool IsBundlePreviewOpen(NChooseABundleSelectionScreen screen) =>
+        screen._bundlePreviewContainer != null && GodotObject.IsInstanceValid(screen._bundlePreviewContainer)
+        && screen._bundlePreviewContainer.Visible;
+
+    internal static bool IsPreviewedBundle(NChooseABundleSelectionScreen screen, LegalAction action) =>
+        action.Verb == Verb.ChooseOption && screen._selectedBundle != null
+        && ReferenceEquals(screen._selectedBundle.Bundle, action.Source.Object);
+
+    internal static Control? BundleControl(NChooseABundleSelectionScreen screen, LegalAction action)
+    {
+        if (IsBundlePreviewOpen(screen))
+        {
+            return IsPreviewedBundle(screen, action) ? screen._previewConfirmButton : screen._previewCancelButton;
+        }
+        return action.Verb == Verb.Skip
+            ? screen._skipButton
+            : Assist.FindAll<NCardBundle>(screen).FirstOrDefault(bundle => GodotObject.IsInstanceValid(bundle)
+                && !bundle.IsQueuedForDeletion() && ReferenceEquals(bundle.Bundle, action.Source.Object))?.Hitbox;
+    }
+
+    internal static Control? MerchantEntryHitbox(NMerchantInventory inventory, object? entry) =>
+        Assist.FindAll<NMerchantSlot>(inventory).FirstOrDefault(slot => GodotObject.IsInstanceValid(slot)
+            && !slot.IsQueuedForDeletion() && ReferenceEquals(slot.Entry, entry))?.Hitbox;
+
+    internal static Control? PotionHolder(int index)
+    {
+        NRun? run = NRun.Instance;
+        var holders = run != null && GodotObject.IsInstanceValid(run) ? run.GlobalUi?.TopBar?.PotionContainer?.Holders : null;
+        return holders != null && index >= 0 && index < holders.Count ? holders[index] : null;
+    }
+
+    internal static Control? HandHolder(CardModel card)
     {
         NPlayerHand? hand = NPlayerHand.Instance;
         if (hand == null || !GodotObject.IsInstanceValid(hand))
@@ -334,7 +356,7 @@ public static class UiLocator
         return hand.ActiveHolders.FirstOrDefault(h => GodotObject.IsInstanceValid(h) && h.CardNode != null && h.CardNode.Model == card)?.Hitbox;
     }
 
-    private static Control? CreatureNode(GameRef target)
+    internal static Control? CreatureNode(GameRef target)
     {
         if (target.IsNone)
         {

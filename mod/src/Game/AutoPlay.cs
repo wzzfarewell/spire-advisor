@@ -32,7 +32,25 @@ namespace SpireAdvisor.Game;
 /// </summary>
 public sealed class AutoPlay
 {
-    public bool Enabled { get; set; }
+    private bool _enabled;
+
+    public Action? EnabledChanged;
+
+    public bool Enabled
+    {
+        get => _enabled;
+        set
+        {
+            bool enabled = value && !Scanner.IsMultiplayerRun(RunManager.Instance?.DebugOnlyGetState());
+            if (_enabled == enabled)
+            {
+                return;
+            }
+            _enabled = enabled;
+            ResetPending();
+            EnabledChanged?.Invoke();
+        }
+    }
     public bool AutoRestart { get; set; }
     public string Character { get; set; } = "AUTO";
     public int Ascension { get; set; } = -1;
@@ -138,7 +156,6 @@ public sealed class AutoPlay
     private void TripCircuitBreaker(string reasonZh, string reasonEn)
     {
         Enabled = false;
-        ResetPending();
         string msg = Labels.Chinese ? reasonZh : reasonEn;
         Log.Warn("autoplay paused: " + msg);
         OnAutoPaused?.Invoke(msg);
@@ -151,6 +168,11 @@ public sealed class AutoPlay
         // Always remember the player's actual character & ascension even before F10 Auto-Play is turned on,
         // so Auto-Restart ("AUTO" / -1) seamlessly continues the same character & ascension after game over.
         RunState? observedRun = RunManager.Instance.DebugOnlyGetState();
+        if (Scanner.IsMultiplayerRun(observedRun))
+        {
+            Enabled = false;
+            return;
+        }
         if (observedRun != null && observedRun.Players.Count > 0)
         {
             string? entry = observedRun.Players[0].Character?.Id.Entry;
@@ -303,7 +325,7 @@ public sealed class AutoPlay
         }
 
         ScanResult? scan = loop.LastScan;
-        if (scan == null || scan.State is ScanState.NoRun or ScanState.Multiplayer or ScanState.Busy)
+        if (scan == null || scan.State is ScanState.NoRun or ScanState.Busy)
         {
             _pendingSig = 0;
             return;

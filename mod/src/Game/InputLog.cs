@@ -185,26 +185,32 @@ public static class InputLog
     /// or -1 when there was none, several, or one that matches no action. Several inputs of one kind that the host
     /// counts as one action (PROCEED reaches more than one entry point) collapse.
     /// </summary>
-    public static int Match(List<LegalAction> actions, List<InputEvent> events)
+    public static int Match(List<LegalAction> actions, List<InputEvent> events, out bool multiple)
     {
+        multiple = false;
+        InputEvent? first = null;
         int found = -1;
         foreach (InputEvent e in events)
         {
             int k = MatchOne(actions, e);
-            if (k < 0)
+            // Ignore the secondary Proceed raised internally by a matched Skip or event option.
+            if (k < 0 && found >= 0 && e.Verb == Verb.Proceed && !actions.Exists(a => a.Verb == Verb.Proceed))
             {
-                // Ignore a trailing secondary Proceed fired internally by an already-matched Skip or IsProceed EventOption.
-                if (e.Verb == Verb.Proceed && found >= 0 && !actions.Exists(a => a.Verb == Verb.Proceed))
-                {
-                    continue;
-                }
+                continue;
+            }
+            if (first is not { } previous)
+            {
+                first = e;
+                found = k;
+                continue;
+            }
+            bool same = found >= 0 ? found == k : k < 0 && e.Verb == previous.Verb && e.Index == previous.Index
+                && ReferenceEquals(e.Source, previous.Source) && ReferenceEquals(e.Target, previous.Target);
+            if (!same)
+            {
+                multiple = true;
                 return -1;
             }
-            if (found >= 0 && found != k)
-            {
-                return -1;
-            }
-            found = k;
         }
         return found;
     }

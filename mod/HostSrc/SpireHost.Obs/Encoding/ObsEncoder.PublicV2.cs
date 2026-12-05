@@ -417,7 +417,7 @@ public sealed partial class ObsEncoder
         {
             seat = 0;
         }
-        Player player = _run.Players[seat];
+        Player player = _ctx.Players[seat];
 
         // ---- Item #4: Shop removal count + exact next removal price ----
         int removalsUsed = Math.Max(0, player.ExtraFields.CardShopRemovalsUsed);
@@ -722,7 +722,7 @@ public sealed partial class ObsEncoder
         {
             s = 0;
         }
-        Player player = _run.Players[s];
+        Player player = _ctx.Players[s];
         PlayerCombatState? pcs = player.PlayerCombatState;
         if (pcs == null)
         {
@@ -842,7 +842,7 @@ public sealed partial class ObsEncoder
             }
         }
 
-        int allyCount = _cs._allies.Count;
+        int allyCount = _observedAllies.Count;
         List<Creature> enemies = _cs._enemies;
         for (int r = 0; r < nCr; r++)
         {
@@ -1009,7 +1009,7 @@ public sealed partial class ObsEncoder
         {
             seat = 0;
         }
-        Player player = _run.Players[seat];
+        Player player = _ctx.Players[seat];
 
         // 1. Active Reward parent (visible Reward screen behind CardReward / CardSelect / Confirm / Bundle)
         RewardsSetSynchronizer? rss = _ctx.RunManager?.RewardsSetSynchronizer;
