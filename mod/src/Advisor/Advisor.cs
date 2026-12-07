@@ -481,13 +481,27 @@ public sealed class AdvisorLoop : IDisposable
 
     private bool ApplyModelMetaFromReply(JsonObject reply, bool isFullHello)
     {
-        var previousIdentity = (_liveModelFile, _liveModelName, _liveModelVersion);
-        if (reply["model"] is JsonObject mo)
+        string previousName = _liveModelName;
+        int previousVersion = _liveModelVersion;
+        JsonObject? model = reply["model"] as JsonObject;
+        string? reportedFile = (string?)reply["model_file"];
+        if (string.IsNullOrEmpty(reportedFile))
+        {
+            reportedFile = (string?)model?["file"];
+        }
+        bool fileChanged = !string.IsNullOrEmpty(reportedFile)
+            && !string.Equals(reportedFile, _liveModelFile, StringComparison.OrdinalIgnoreCase);
+        if (fileChanged)
+        {
+            _liveModelFile = reportedFile!;
+            // list_models identifies the file without reporting its name or checkpoint version.
+            _liveModelName = "";
+            _liveModelVersion = 0;
+        }
+        if (model is { } mo)
         {
             string? name = (string?)mo["name"];
             if (!string.IsNullOrEmpty(name)) _liveModelName = name;
-            string? file = (string?)mo["file"];
-            if (!string.IsNullOrEmpty(file)) _liveModelFile = file;
             string? ch = (string?)mo["character"];
             if (!string.IsNullOrEmpty(ch)) _liveModelCharacter = Labels.NormalizeCharacterId(ch);
             else if (isFullHello) _liveModelCharacter = "";
@@ -504,11 +518,9 @@ public sealed class AdvisorLoop : IDisposable
         {
             _liveModelVersion = rmVer;
         }
-        if (reply["model_file"] is JsonValue mf && mf.TryGetValue(out string? mfStr) && !string.IsNullOrEmpty(mfStr))
-        {
-            _liveModelFile = mfStr;
-        }
-        bool modelChanged = previousIdentity != (_liveModelFile, _liveModelName, _liveModelVersion);
+        bool modelChanged = fileChanged
+            || (!string.IsNullOrEmpty(previousName) && previousName != _liveModelName)
+            || (previousVersion > 0 && previousVersion != _liveModelVersion);
         if (modelChanged)
         {
             InvalidateModelAdvice();
@@ -1507,7 +1519,7 @@ public sealed class AdvisorLoop : IDisposable
     private void UpdateHeaderModel()
     {
         JsonObject? hello = _client.Hello;
-        string modelLabel = _liveModelName;
+        string modelLabel = string.IsNullOrEmpty(_liveModelName) ? _liveModelFile : _liveModelName;
         int modelVer = _liveModelVersion;
         if (string.IsNullOrEmpty(modelLabel) && hello?["model"] is JsonObject m)
         {
