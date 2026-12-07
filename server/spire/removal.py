@@ -135,7 +135,7 @@ class RemovalRule:
             in_bounds = (ids >= 0) & (ids < n_known)
             safe_ids = np.where(in_bounds, ids, 0)
             valid_card = in_bounds & (self.rating[safe_ids] >= 0)
-            # Gracefully handle <UNK>, <PAD>, unrated Status cards (rating < 0), and newer patch cards:
+            # Gracefully handle <UNK>, <PAD>, unrated Status cards (rating < 0), and newer/modded cards:
             # fall back to neutral rating 3 and class _OTHER instead of asserting or raising IndexError.
             rating = np.where(valid_card, self.rating[safe_ids], 3)
             cls = np.where(valid_card, char_cls[safe_ids], _OTHER)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using HarmonyLib;
@@ -91,23 +92,34 @@ public static class DrawKnowledgeTracker
         }
     }
 
+    public const int ExpectedPatchCount = 14;
+    private const string HarmonyId = "yuuluo.spireadvisor.drawknowledge";
+
     private static readonly AsyncLocal<DrawOpContext?> _op = new AsyncLocal<DrawOpContext?>();
+    private static Harmony? _harmony;
     private static bool _installed;
 
     public static int PatchCount { get; private set; }
+    public static bool IsFullyInstalled { get; private set; }
 
     public static void ResetTransientState()
     {
         _op.Value = null;
     }
 
-    public static void Install(Harmony h)
+    public static void Install(Harmony _)
     {
         if (_installed)
         {
             return;
         }
         _installed = true;
+        PatchCount = 0;
+        IsFullyInstalled = false;
+
+        // Dedicated Harmony ID so rolling back partial draw-pile hooks never touches SelectionCapture / IntentTracker / InputLog.
+        Harmony h = new Harmony(HarmonyId);
+        _harmony = h;
 
         Patch(h, typeof(CardPile), nameof(CardPile.RandomizeOrderInternal),
             new[] { typeof(Player), typeof(Rng), typeof(ICombatState) },
@@ -165,10 +177,24 @@ public static class DrawKnowledgeTracker
             new[] { typeof(CardModel), typeof(float), typeof(CardPreviewStyle) },
             prefix: nameof(PreviewPrefix), postfix: null);
 
-        if (PatchCount != 14)
+        if (PatchCount != ExpectedPatchCount)
         {
-            Log.Warn($"DrawKnowledgeTracker installed {PatchCount} of 14 draw-knowledge patches (continuing for multi-mod compatibility).");
+            Log.Error($"DrawKnowledgeTracker installed only {PatchCount} of {ExpectedPatchCount} draw-knowledge patches; rolling back and disabling KnownDrawPositions (bit 11).");
+            try
+            {
+                h.UnpatchAll(HarmonyId);
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"DrawKnowledgeTracker rollback failed: {e.Message}");
+            }
+            PatchCount = 0;
+            IsFullyInstalled = false;
+            ResetTransientState();
+            try { Entry.Loop?.CurrentRunContext?.DrawKnowledge.Clear(); } catch { }
+            return;
         }
+        IsFullyInstalled = true;
     }
 
     private static void Patch(Harmony h, Type targetType, string method, Type[] signature, string? prefix, string? postfix)
@@ -196,7 +222,7 @@ public static class DrawKnowledgeTracker
         }
     }
 
-    private static RunContext? CurrentCtx() => Entry.Loop?.CurrentRunContext;
+    private static RunContext? CurrentCtx() => IsFullyInstalled ? Entry.Loop?.CurrentRunContext : null;
 
     // -----------------------------------------------------------------------------------------------------
     //  1. Initial combat shuffle (CardPile.RandomizeOrderInternal)
@@ -355,7 +381,7 @@ public static class DrawKnowledgeTracker
     // -----------------------------------------------------------------------------------------------------
 
     private static void CmdAddPrefix(
-        IEnumerable<CardModel> cards,
+        ref IEnumerable<CardModel> cards,
         CardPile newPile,
         CardPilePosition position,
         bool skipVisuals,
@@ -372,6 +398,12 @@ public static class DrawKnowledgeTracker
 
         if (newPile.Type == PileType.Draw)
         {
+            // Materialize deferred LINQ / iterator sequences once via ref before iterating so any
+            // side effects or RNG draws inside a lazy Select(...) are never executed twice.
+            if (cards is not ICollection<CardModel> and not IReadOnlyCollection<CardModel>)
+            {
+                cards = cards.ToArray();
+            }
             Player? owner = null;
             int validCount = 0;
             int fromSameDrawCount = 0;
@@ -516,13 +548,22 @@ public static class DrawKnowledgeTracker
     //  4. Transform (CardCmd.Transform)
     // -----------------------------------------------------------------------------------------------------
 
-    private static void TransformPrefix(IEnumerable<CardTransformation> transformations, out DrawOpContext? __state)
+    private static void TransformPrefix(ref IEnumerable<CardTransformation> transformations, out DrawOpContext? __state)
     {
         __state = _op.Value;
         RunContext? ctx = CurrentCtx();
-        if (ctx == null || transformations == null)
+        // DrawPileKnowledge only tracks in-combat DrawPile slots. Skip out-of-combat deck transforms
+        // (e.g. Pandora's Box passes a lazy Select(...) calling PlayerRng.Transformations) and
+        // materialize deferred IEnumerables once via ref before iterating so RNG is never drawn twice.
+        if (ctx == null || transformations == null
+            || CombatManager.Instance?.IsInProgress != true
+            || CombatManager.Instance.IsEnding)
         {
             return;
+        }
+        if (transformations is not ICollection<CardTransformation> and not IReadOnlyCollection<CardTransformation>)
+        {
+            transformations = transformations.ToArray();
         }
         List<TransformEntry>? entries = null;
         foreach (CardTransformation t in transformations)
@@ -801,13 +842,19 @@ public static class DrawKnowledgeTracker
     //  6. In-place mutations in DrawPile (CardCmd.Upgrade & CardCmd.Preview)
     // -----------------------------------------------------------------------------------------------------
 
-    private static void UpgradePrefix(IEnumerable<CardModel> cards, out List<UpgradeSnapshot>? __state)
+    private static void UpgradePrefix(ref IEnumerable<CardModel> cards, out List<UpgradeSnapshot>? __state)
     {
         __state = null;
         RunContext? ctx = CurrentCtx();
-        if (ctx == null || cards == null || CombatManager.Instance?.IsEnding == true)
+        if (ctx == null || cards == null
+            || CombatManager.Instance?.IsInProgress != true
+            || CombatManager.Instance.IsEnding)
         {
             return;
+        }
+        if (cards is not ICollection<CardModel> and not IReadOnlyCollection<CardModel>)
+        {
+            cards = cards.ToArray();
         }
         foreach (CardModel c in cards)
         {

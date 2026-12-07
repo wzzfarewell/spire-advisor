@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Standalone SpireNet observation adapter plugin DLL for Modelib (>= 0.9.1 with modelib_adapter support).
+       Compiles the exact fair-play SpireHost.Obs encoder shared with SpireAdvisor (../../mod/HostSrc/, Calc4)
+       against Modelib.dll and compile-time STS2 reference assemblies (never copied to output). -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>SpireNetAdapter</AssemblyName>
+    <RootNamespace>Modelib.Adapters</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <Deterministic>true</Deterministic>
+    <DebugType>portable</DebugType>
+    <NoWarn>$(NoWarn);CS8632;CS0618;CS0436;CS1998;MSB3277;MSB3243</NoWarn>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Sts2RefsDir Condition="'$(Sts2RefsDir)' == ''">../../mod/refs</Sts2RefsDir>
+    <ModelibDll Condition="'$(ModelibDll)' == '' and '$(MODELIB_DLL)' != ''">$(MODELIB_DLL)</ModelibDll>
+    <ModelibDll Condition="'$(ModelibDll)' == ''">../../../modelib/src/Modelib/bin/Release/net9.0/Modelib.dll</ModelibDll>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Shared unmodified fair-play SpireHost.Obs (PublicInputsV2 + Calc3 + Calc4) & Driver types -->
+    <Compile Include="../../mod/HostSrc/**/*.cs" />
+    <!-- IgnoresAccessChecksTo("sts2") for publicized compile-time references (SpireNetRunContext.cs supplies RunContext) -->
+    <Compile Include="../../mod/Shim/IgnoresAccessChecksTo.cs" />
+    <!-- Standalone Modelib IObservationAdapter plugin implementation -->
+    <Compile Include="SpireNetAdapter.cs" />
+    <Compile Include="SpireNet/**/*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Modelib">
+      <HintPath>$(ModelibDll)</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="sts2">
+      <HintPath>$(Sts2RefsDir)/sts2.publicized.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="GodotSharp">
+      <HintPath>$(Sts2RefsDir)/GodotSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(Sts2RefsDir)/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

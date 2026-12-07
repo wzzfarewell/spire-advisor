@@ -1,15 +1,15 @@
-[h1]SpireAdvisor v1.6 — Real-Time 6-Role AI Advisor & Watchable Auto-Play for Slay the Spire 2[/h1]
+[h1]SpireAdvisor v1.7.3 — Real-Time 6-Role AI Advisor & Watchable Auto-Play for Slay the Spire 2[/h1]
 
-[b]SpireAdvisor[/b] brings trained [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] reinforcement-learning agents for all 6 characters directly into [b]Slay the Spire 2 (v0.114.0)[/b]. At every decision point, see ranked action probabilities, win chance [b]P(Win)[/b], state value [b]V[/b], and on-screen Top-K highlights — or toggle watchable auto-play at any time.
+[b]SpireAdvisor[/b] brings trained [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] reinforcement-learning agents for all 6 characters (Standard & Dread modes) directly into [b]Slay the Spire 2 (v0.114.0)[/b]. At every decision point, see ranked action probabilities, win chance [b]P(Win)[/b], state value [b]V[/b], and on-screen Top-K highlights — or toggle watchable auto-play at any time.
 
-[b]Zero-Hassle Bundled Server:[/b] The local Python inference server is bundled right inside the Workshop mod — it [b]starts automatically when you launch the game[/b] and [b]exits cleanly when you close the game[/b].
+[b]Zero-Hassle Bundled Server:[/b] The pure-Python local inference server is bundled right inside the Workshop mod — it [b]starts automatically when you launch the game[/b] and [b]exits cleanly when you close the game[/b].
 
-[h2]🆕 What's New in v1.6.0[/h2]
+[h2]🆕 What's New in v1.7.3 (including v1.7.0–v1.7.2)[/h2]
 [list]
-[*][b]Full 6-Role A10 19M EMA Support[/b]: Native support for all 6 characters — [b]Ironclad, Silent, Defect, Regent, Necrobinder, and Fool[/b] — with automatic per-character hot-switching and dynamic [code]reset_flags[/code] negotiation ([code]795[/code] / [code]6939[/code] / [code]16775963[/code] / [code]33553179[/code]).
-[*][b]PublicInputsV2, Calc3 & Calc4 Parity[/b]: Upgrades both the C# fair-play observation encoder (Tables 21–26, [code]TriggerArmed[/code], [code]ReturnsNextTurn[/code], Calc3 & Calc4 truth + event [code]STRUCT_REF[/code]) and the pure-Python inference server ([code]public_inputs_v2.py[/code], [code]crystal_mech.py[/code], [code]class_deck_mech.py[/code], [code]fool_mech.py[/code], Regent [code]random_ban_input[/code]) with bit-exact parity.
-[*][b]UXGuard v6 & Backward Compatibility[/b]: Adds card-reward pre-inference re-evaluation, Entropic Brew [code]CycleBan[/code] exemption, and DarkOrb target parity, while staying 100% backward compatible with SpireNet [b]v2.0[/b] & [b]v1.1[/b] weights.
-[*][b]Includes All v1.5.0 Hardening[/b]: Trial event popup fix, Windows Job Object process-tree cleanup, bootstrap lockfile, broken venv/pip self-healing, and non-blocking main-thread server restarts.
+[*][b]Fix Pandora's Box RNG Double-Evaluation (v1.7.3)[/b]: Skips out-of-combat deck transforms/upgrades in [code]DrawKnowledgeTracker[/code] and materializes deferred LINQ [code]IEnumerable<T>[/code] arguments once via Harmony [code]ref[/code] parameters in [code]TransformPrefix[/code], [code]UpgradePrefix[/code], and [code]CmdAddPrefix[/code], guaranteeing 100% vanilla seed & RNG parity.
+[*][b]Full 6-Role 1207 Specialist Control Modules (v1.7.2)[/b]: Pure-Python bit-exact implementations of [code]fool_control_v1[/code] (84% A10 Fool), [code]defect_detail_v1[/code] (12L Defect), and [code]ironclad/silent/regent/necro_control_v1+v2[/code], plus Dread-mode [code]orb_control_v1[/code] and full backward compatibility ([code]w3ult / 1130all / v2.1 / v2.0[/code]).
+[*][b]Apple M1 / macOS MPS Compatibility (v1.7.1)[/b]: Eliminated all [code]int64[/code] scatter/index_add atomics on MPS and added [code]--device auto[/code] CPU fallback on reload/infer errors.
+[*][b]Wave3Ult (Calc5 / Calc6 / Calc6r4) & Interaction Fixes (v1.7.0)[/b]: Synced all 35 Calc6r4 observation encoder files; fixed Pandora's Box [code]NSimpleCardsViewScreen[/code] auto-confirm stall and [code]FoulPotion[/code] shop/map usability.
 [/list]
 
 [h2]🚀 2-Step Setup (No Manual Server Scripts Needed)[/h2]

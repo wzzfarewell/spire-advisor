@@ -1,4 +1,4 @@
-"""Self-contained automated unittest suite for SpireAdvisor v1.6.0 server, PublicInputsV2/FoolMech spire/, and UXGuard v6.
+"""Self-contained automated unittest suite for SpireAdvisor v1.7.4 server, 1207 6-role control / Wave3Ult spire/, and UXGuard v6.
 
 Always binds an ephemeral localhost port (port 0) — never touches the default server port 47800.
 Runs without requiring downloaded .pt model weights by building lightweight in-memory / temporary
@@ -86,6 +86,8 @@ def _pack_obs_frame(
     include_public_v2: bool = False,
     include_pub_v2_r2: bool = True,
     pub_v2_tables: dict[int, list[tuple[int, ...]]] | None = None,
+    include_calc5: bool = False,
+    include_calc6: bool = False,
     potions: list[tuple[int, int, int]] | None = None,  # (zone, slot, potion_id)
     potion_slots: int = 0,
     powers: list[tuple[int, int, int]] | None = None,  # (owner_row, power_id, amount)
@@ -283,6 +285,12 @@ def _pack_obs_frame(
             else:
                 arr = np.zeros((0, nc), dtype=np.int32)
             _append_trailer(int(tid), arr)
+    if include_calc5:
+        for tid, nc in zip(S.CALC5_TABLES, S.CALC5_N_COLS):
+            _append_trailer(int(tid), np.zeros((0, nc), dtype=np.int32))
+    if include_calc6:
+        for tid, nc in zip(S.CALC6_TABLES, S.CALC6_N_COLS):
+            _append_trailer(int(tid), np.zeros((0, nc), dtype=np.int32))
 
     total_bytes = S.DATA_OFFSET + len(body) + len(trailers)
     header = np.zeros(S.HEADER_LEN, dtype=np.int32)
@@ -404,10 +412,27 @@ def _save_synthetic_ckpt(
     known_draw_positions: bool = False,
     structured_obs: bool = False,
     public_inputs_v2: bool = False,
+    calc5_inputs: bool = False,
+    calc6_inputs: bool = False,
     tactical_mech: bool = False,
     fool_mech: bool = False,
     crystal_mech: bool = False,
+    crystal_mech_v2: bool = False,
     class_deck_mech: bool = False,
+    combat_tactical_v2: bool = False,
+    pile_forecast_v1: bool = False,
+    macro_obs_v1: bool = False,
+    orb_control_v1: bool = False,
+    fool_control_v1: bool = False,
+    defect_detail_v1: bool = False,
+    ironclad_control_v1: bool = False,
+    ironclad_control_v2: bool = False,
+    silent_control_v1: bool = False,
+    silent_control_v2: bool = False,
+    regent_control_v1: bool = False,
+    regent_control_v2: bool = False,
+    necro_control_v1: bool = False,
+    necro_control_v2: bool = False,
     random_ban_input: bool = False,
     removal_rule: bool = False,
     rules_mode: str = "mask",
@@ -441,6 +466,8 @@ def _save_synthetic_ckpt(
         known_draw_positions=known_draw_positions,
         structured_obs=structured_obs,
         public_inputs_v2=public_inputs_v2,
+        calc5_inputs=calc5_inputs,
+        calc6_inputs=calc6_inputs,
     )
     tok = Tokenizer(vocab, tok_cfg)
     model_cfg = ModelConfig(
@@ -456,7 +483,24 @@ def _save_synthetic_ckpt(
         public_inputs_v2=public_inputs_v2,
         fool_mech=fool_mech,
         crystal_mech=crystal_mech,
+        crystal_mech_v2=crystal_mech_v2,
         class_deck_mech=class_deck_mech,
+        combat_tactical_v2=combat_tactical_v2,
+        pile_forecast_v1=pile_forecast_v1,
+        macro_obs_v1=macro_obs_v1,
+        calc5_inputs=calc5_inputs,
+        calc6_inputs=calc6_inputs,
+        orb_control_v1=orb_control_v1,
+        fool_control_v1=fool_control_v1,
+        defect_detail_v1=defect_detail_v1,
+        ironclad_control_v1=ironclad_control_v1,
+        ironclad_control_v2=ironclad_control_v2,
+        silent_control_v1=silent_control_v1,
+        silent_control_v2=silent_control_v2,
+        regent_control_v1=regent_control_v1,
+        regent_control_v2=regent_control_v2,
+        necro_control_v1=necro_control_v1,
+        necro_control_v2=necro_control_v2,
         random_ban_input=random_ban_input,
     )
     net = SpireNet(tok.layout, model_cfg, catalog).eval()
@@ -481,6 +525,8 @@ def _save_synthetic_ckpt(
             "known_draw_positions": tok_cfg.known_draw_positions,
             "structured_obs": tok_cfg.structured_obs,
             "public_inputs_v2": tok_cfg.public_inputs_v2,
+            "calc5_inputs": tok_cfg.calc5_inputs,
+            "calc6_inputs": tok_cfg.calc6_inputs,
         },
         "model_config": model_config_dict(model_cfg),
     }
@@ -1500,6 +1546,44 @@ class TestInferAndServerResilience(unittest.TestCase):
             self.assertEqual(r_sw_ok["reset_flags"], 6939)
 
 
+class TestMultiplayerHistory(unittest.TestCase):
+    def test_single_action_commit_and_refresh_keep_history(self) -> None:
+        engine = _build_tiny_engine(ux_guard=False)
+        self.assertIs(engine.hello()["multiplayer_history"], True)
+        game = "multiplayer-history"
+        model = engine.model
+
+        def send(step: int, prev_step: int = -1, prev_action: int = -1) -> dict:
+            frame = _pack_obs_frame(
+                vocab_hash=model.vocab.hash,
+                catalog_hash=model.catalog.hash,
+                episode_id=5,
+                step_id=step,
+                actions=[(int(S.Verb.END_TURN), 0)],
+            )
+            return engine.handle_request({
+                "op": "infer", "id": step, "game": game,
+                "prev_step": prev_step, "prev_action": prev_action,
+            }, frame)
+
+        self.assertTrue(send(1)["ok"])
+        self.assertTrue(send(2, prev_step=1, prev_action=0)["ok"])
+        history = engine.games[game].history
+        self.assertIsNotNone(history)
+        action_count = 2 + int(S.Kind.COMBAT)
+        self.assertEqual(history.stats[action_count], 1)
+
+        # Retransmission, no-input refresh, and mismatched sources must not duplicate or clear history.
+        self.assertTrue(send(2, prev_step=1, prev_action=0)["ok"])
+        self.assertFalse(send(3)["trackers_reset"])
+        self.assertFalse(send(4, prev_step=2, prev_action=0)["trackers_reset"])
+        self.assertIs(engine.games[game].history, history)
+        self.assertEqual(history.stats[action_count], 1)
+
+        self.assertTrue(send(5, prev_step=4, prev_action=0)["ok"])
+        self.assertEqual(engine.games[game].history.stats[action_count], 2)
+
+
 class TestTCPServerProtocol(unittest.TestCase):
     def test_tcp_protocol_poison_entropy_double_down_and_double_bind(self) -> None:
         engine = _build_tiny_engine(ux_guard=True)
@@ -2090,7 +2174,7 @@ class TestPublicInputsV2AndSixRoles(unittest.TestCase):
                 server.server_close()
 
 
-class Test1130AllAndCalc4(unittest.TestCase):
+class TestSixRoleMechAndCalc4(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
@@ -2118,7 +2202,7 @@ class Test1130AllAndCalc4(unittest.TestCase):
             fool_mech=True, vocab=self.vocab, catalog=self.catalog,
         )
         m_new = _build_tiny_loaded_model(
-            name="all_1130", version=1, forecast=True, calc=True, route_summary=True,
+            name="full_mech_test", version=1, forecast=True, calc=True, route_summary=True,
             known_draw_positions=True, structured_obs=True, public_inputs_v2=True,
             fool_mech=True, crystal_mech=True, class_deck_mech=True,
             vocab=self.vocab, catalog=self.catalog,
@@ -2460,7 +2544,7 @@ class Test1130AllAndCalc4(unittest.TestCase):
             self.assertIsNone(dec_e.event)
             self.assertEqual(dec_e.chosen, 0)
 
-    def test_modded_oob_ids_safety_across_1130all_and_calc4(self) -> None:
+    def test_modded_oob_ids_safety_across_mech_and_calc4(self) -> None:
         m = _build_tiny_loaded_model(
             name="oob_full", version=100, forecast=True, calc=True, route_summary=True,
             known_draw_positions=True, structured_obs=True, public_inputs_v2=True,
@@ -2510,6 +2594,624 @@ class Test1130AllAndCalc4(unittest.TestCase):
         # Peek snapshot uses CycleBan.fork cleanly even mid-session
         r3 = eng.infer(req_id=3, game="oob-1", frame_bytes=f_combat_oob, peek=True)
         self.assertTrue(r3["ok"], r3)
+
+    def test_relic_trader_bbcode_and_sr_role_zero_init(self) -> None:
+        from spire.class_deck_mech import parse_relic_trader_desc
+        from spire.structured_obs import SR_ROLE_EMB_KEY, zero_init_calc4_sr_roles_state_dict
+
+        self.assertEqual(int(S.G.SEL_ENCHANT_ID), 60)
+        # BBCode [gold]...[/gold] highlight tags must NOT falsely set col 21 (economy/gold).
+        v_non_gold = parse_relic_trader_desc(
+            "TEST_SHIELD",
+            {"rarity": "Common", "pool": "Shared", "text": "Whenever you play a [gold]Skill[/gold], gain 2 Block."},
+        )
+        self.assertEqual(float(v_non_gold[21]), 0.0)
+        self.assertEqual(float(v_non_gold[19]), 1.0)
+        # Actual gold text still triggers col 21.
+        v_gold = parse_relic_trader_desc(
+            "TEST_GOLD",
+            {"rarity": "Common", "pool": "Shared", "text": "Gain 50 [gold]Gold[/gold]."},
+        )
+        self.assertEqual(float(v_gold[21]), 1.0)
+        # Negative draw ("draw 1 fewer card") must NOT falsely set col 17 (draw relic).
+        v_neg_draw = parse_relic_trader_desc(
+            "BIG_MUSHROOM",
+            {"rarity": "Event", "pool": "Event", "text": "Draw 2 fewer cards on turn 1."},
+        )
+        self.assertEqual(float(v_neg_draw[17]), 0.0)
+        # zero_init_calc4_sr_roles_state_dict zeroes rows 6..7 while preserving rows 0..5.
+        sd = {SR_ROLE_EMB_KEY: torch.ones((8, 16), dtype=torch.float32)}
+        sd0 = zero_init_calc4_sr_roles_state_dict(sd)
+        self.assertEqual(float(sd0[SR_ROLE_EMB_KEY][:6].min()), 1.0)
+        self.assertEqual(float(sd0[SR_ROLE_EMB_KEY][6:8].abs().max()), 0.0)
+        self.assertEqual(float(sd[SR_ROLE_EMB_KEY][6:8].min()), 1.0)  # original untouched
+
+
+class TestManualSelectAndMismatch(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        cls.catalog = Catalog.load(_REPO_DIR / "vocab" / "catalog.json", cls.vocab)
+
+    def test_renamed_chinese_series_and_zip_metadata_probe(self) -> None:
+        # Series codes & Chinese filenames resolve cleanly without reading tensors
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("S48-v31332-ema.pt"), probe_file=False), "DEFECT")
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("S49-v41954-ema.pt"), probe_file=False), "IRONCLAD")
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("S50-v43692-ema.pt"), probe_file=False), "NECROBINDER")
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("S58-v8515-ema.pt"), probe_file=False), "REGENT")
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("S44f-v186154-ema.pt"), probe_file=False), "FOOL")
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("S35v3-v133333-ema.pt"), probe_file=False), "SILENT")
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("故障机器人.pt"), probe_file=False), "DEFECT")
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("铁甲战士.pt"), probe_file=False), "IRONCLAD")
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("静默猎手.pt"), probe_file=False), "SILENT")
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("储君.pt"), probe_file=False), "REGENT")
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("亡灵契约师.pt"), probe_file=False), "NECROBINDER")
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("愚者.pt"), probe_file=False), "FOOL")
+        # Explicit name takes precedence over series code
+        self.assertEqual(infer_mod.infer_character_from_ckpt_name(Path("IRONCLAD-S50-exp.pt"), probe_file=False), "IRONCLAD")
+
+        # Opaque renamed .pt files (1.pt, 2.pt, 3.pt) recovered via fast zip data.pkl probe
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            p1 = d / "1.pt"
+            _save_synthetic_ckpt(
+                p1, version=11, forecast=True, calc=True, route_summary=True,
+                known_draw_positions=True, structured_obs=True,
+                vocab=self.vocab, catalog=self.catalog,
+            )
+            ck1 = torch.load(p1, map_location="cpu", weights_only=True)
+            ck1["extra"]["run"] = "S48-lr15e5-from-h24-v01140"
+            torch.save(ck1, p1)
+
+            p2 = d / "2.pt"
+            _save_synthetic_ckpt(
+                p2, version=22, forecast=True, calc=True, route_summary=True,
+                known_draw_positions=True, structured_obs=True, public_inputs_v2=True, fool_mech=True,
+                vocab=self.vocab, catalog=self.catalog,
+            )
+
+            p3 = d / "3.pt"
+            _save_synthetic_ckpt(
+                p3, version=33, forecast=True, calc=True, route_summary=True,
+                vocab=self.vocab, catalog=self.catalog,
+            )
+            ck3 = torch.load(p3, map_location="cpu", weights_only=True)
+            ck3["extra"]["characters"] = ["REGENT"]
+            torch.save(ck3, p3)
+
+            self.assertEqual(infer_mod.probe_character_from_ckpt_file(p1), "DEFECT")
+            self.assertEqual(infer_mod.probe_character_from_ckpt_file(p2), "FOOL")
+            self.assertEqual(infer_mod.probe_character_from_ckpt_file(p3), "REGENT")
+            discovered = infer_mod.discover_character_ckpts(d)
+            self.assertEqual(discovered.get("DEFECT"), p1.resolve())
+            self.assertEqual(discovered.get("FOOL"), p2.resolve())
+            self.assertEqual(discovered.get("REGENT"), p3.resolve())
+
+    def test_multi_dir_manual_select_mismatch_and_auto_recovery_tcp(self) -> None:
+        with tempfile.TemporaryDirectory() as td1, tempfile.TemporaryDirectory() as td2:
+            d1, d2 = Path(td1), Path(td2)
+            # Split weights across TWO directories (simulating %LOCALAPPDATA%\SpireAdvisor\models + mods\SpireAdvisor\models)
+            p_silent = d1 / "SILENT-S35v3-v133333-ema.pt"
+            p_defect = d2 / "DEFECT-S48-v31332-ema.pt"
+            p_regent = d2 / "REGENT-S58-v8515-ema.pt"
+            _save_synthetic_ckpt(
+                p_silent, version=133333, forecast=True, calc=True, route_summary=True,
+                vocab=self.vocab, catalog=self.catalog,
+            )
+            _save_synthetic_ckpt(
+                p_defect, version=31332, forecast=True, calc=True, route_summary=True,
+                known_draw_positions=True, structured_obs=True,
+                vocab=self.vocab, catalog=self.catalog,
+            )
+            _save_synthetic_ckpt(
+                p_regent, version=8515, forecast=True, calc=True, route_summary=True,
+                known_draw_positions=True, structured_obs=True, public_inputs_v2=True, random_ban_input=True,
+                vocab=self.vocab, catalog=self.catalog,
+            )
+
+            engine = AdvisorEngine(
+                p_silent,
+                device="cpu",
+                weights="ema",
+                rules_mode="mask",
+                vocab_dir=_REPO_DIR / "vocab",
+                models_dir=d1,
+                extra_models_dirs=(d2,),
+                allow_auto_switch=True,
+            )
+            server = AdvisorTCPServer(("127.0.0.1", 0), engine)
+            host, port = server.server_address
+            th = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            th.start()
+            try:
+                with AdvisorClient(host, port, timeout=30.0) as client:
+                    hello = client.hello()
+                    self.assertTrue(hello["ok"])
+                    self.assertEqual(hello["selection_mode"], "auto")
+                    self.assertEqual(hello["selected_model"], "auto")
+                    self.assertEqual(hello["model_character"], "SILENT")
+                    avail_files = {e["file"] for e in hello["available_models"]}
+                    self.assertEqual(
+                        avail_files,
+                        {"SILENT-S35v3-v133333-ema.pt", "DEFECT-S48-v31332-ema.pt", "REGENT-S58-v8515-ema.pt"},
+                    )
+
+                    # 1. list_models discovers checkpoints from BOTH primary + extra dirs
+                    lm = client.list_models(refresh=True)
+                    self.assertTrue(lm["ok"])
+                    self.assertEqual(len(lm["available_models"]), 3)
+
+                    # 2. Manually pin DEFECT model (rf=6939) over TCP
+                    sel_def = client.select_model("DEFECT-S48-v31332-ema.pt")
+                    self.assertTrue(sel_def["ok"])
+                    self.assertEqual(sel_def["op"], "select_model")
+                    self.assertEqual(sel_def["selection_mode"], "manual")
+                    self.assertEqual(sel_def["selected_model"], "DEFECT-S48-v31332-ema.pt")
+                    self.assertEqual(sel_def["model_character"], "DEFECT")
+                    self.assertEqual(sel_def["reset_flags"], 6939)
+
+                    # 3. Playing SILENT while DEFECT is manually pinned -> NO auto-switch + character_mismatch=True
+                    silent_cid = self.vocab.id("character", "SILENT")
+                    f_silent_6939 = _pack_obs_frame(
+                        vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
+                        episode_id=1, step_id=0, seats=[(0, silent_cid, 0)], map_nodes=1,
+                        include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=False,
+                    )
+                    r_mm = client.infer(1, "g-pin", f_silent_6939)
+                    self.assertTrue(r_mm["ok"], r_mm)
+                    self.assertEqual(r_mm["model_file"], "DEFECT-S48-v31332-ema.pt")
+                    self.assertEqual(r_mm["model_character"], "DEFECT")
+                    self.assertEqual(r_mm["frame_character"], "SILENT")
+                    self.assertTrue(r_mm["character_mismatch"])
+                    self.assertEqual(r_mm["selection_mode"], "manual")
+
+                    # 4. Selecting missing file returns clean error without breaking active DEFECT model
+                    bad_sel = client.select_model("does-not-exist.pt")
+                    self.assertFalse(bad_sel["ok"])
+                    self.assertEqual(client.hello()["model_file"], "DEFECT-S48-v31332-ema.pt")
+
+                    # 5. Switch back to Auto with current character='SILENT' -> IMMEDIATELY loads SILENT (rf=795)
+                    sel_auto = client.select_model("auto", character="SILENT")
+                    self.assertTrue(sel_auto["ok"])
+                    self.assertEqual(sel_auto["selection_mode"], "auto")
+                    self.assertEqual(sel_auto["model_file"], "SILENT-S35v3-v133333-ema.pt")
+                    self.assertEqual(sel_auto["reset_flags"], 795)
+
+                    f_silent_795 = _pack_obs_frame(
+                        vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
+                        episode_id=1, step_id=1, seats=[(0, silent_cid, 0)], map_nodes=1,
+                        include_forecast=True, include_calc=True, include_struct_ref=False, include_public_v2=False,
+                    )
+                    r_ok = client.infer(2, "g-pin", f_silent_795)
+                    self.assertTrue(r_ok["ok"], r_ok)
+                    self.assertFalse(r_ok["character_mismatch"])
+                    self.assertEqual(r_ok["model_character"], "SILENT")
+                    self.assertEqual(r_ok["frame_character"], "SILENT")
+
+                    # 6. Auto-switch across extra_models_dirs to REGENT (rf=16775963)
+                    regent_cid = self.vocab.id("character", "REGENT")
+                    f_regent_795 = _pack_obs_frame(
+                        vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
+                        episode_id=2, step_id=0, seats=[(0, regent_cid, 0)], map_nodes=1,
+                        include_forecast=True, include_calc=True, include_struct_ref=False, include_public_v2=False,
+                    )
+                    r_reg_mm = client.infer(3, "g-reg", f_regent_795)
+                    self.assertFalse(r_reg_mm["ok"])
+                    self.assertEqual(r_reg_mm["error"], "reset_flags_mismatch")
+                    self.assertEqual(r_reg_mm["reset_flags"], 16775963)
+                    self.assertEqual(r_reg_mm["model_character"], "REGENT")
+                    self.assertFalse(r_reg_mm["character_mismatch"])
+
+                    f_regent_pubv2 = _pack_obs_frame(
+                        vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
+                        episode_id=2, step_id=0, seats=[(0, regent_cid, 0)], map_nodes=1,
+                        include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=True,
+                    )
+                    r_reg_ok = client.infer(4, "g-reg", f_regent_pubv2)
+                    self.assertTrue(r_reg_ok["ok"], r_reg_ok)
+                    self.assertEqual(r_reg_ok["model_file"], "REGENT-S58-v8515-ema.pt")
+                    self.assertFalse(r_reg_ok["character_mismatch"])
+
+                    # 7. Missing character (IRONCLAD not in either dir) in Auto mode -> character_mismatch=True
+                    iron_cid = self.vocab.id("character", "IRONCLAD")
+                    f_iron = _pack_obs_frame(
+                        vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
+                        episode_id=3, step_id=0, seats=[(0, iron_cid, 0)], map_nodes=1,
+                        include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=True,
+                    )
+                    r_iron = client.infer(5, "g-iron", f_iron)
+                    self.assertTrue(r_iron["ok"], r_iron)
+                    self.assertTrue(r_iron["character_mismatch"])
+                    self.assertEqual(r_iron["frame_character"], "IRONCLAD")
+                    self.assertEqual(r_iron["model_character"], "REGENT")
+                    self.assertEqual(r_iron["selection_mode"], "auto")
+
+                    # 8. Corrupt character checkpoint -> auto_switch_error surfaced on infer response
+                    bad_iron = d1 / "IRONCLAD-corrupt.pt"
+                    bad_iron.write_bytes(b"not a valid checkpoint")
+                    r_iron_bad = client.infer(6, "g-iron2", f_iron)
+                    self.assertTrue(r_iron_bad["ok"], r_iron_bad)
+                    self.assertTrue(r_iron_bad["character_mismatch"])
+                    self.assertIsNotNone(r_iron_bad["auto_switch_error"])
+                    self.assertIn("IRONCLAD-corrupt.pt", r_iron_bad["auto_switch_error"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_select_model_and_reload_restrict_allowed_dirs_and_no_abs_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as td_allowed, tempfile.TemporaryDirectory() as td_outside:
+            allowed_dir = Path(td_allowed)
+            outside_dir = Path(td_outside)
+            p_in = allowed_dir / "SILENT-S35v3-v133333-ema.pt"
+            p_out = outside_dir / "outside.pt"
+            _save_synthetic_ckpt(
+                p_in, version=133333, forecast=True, calc=True, route_summary=True,
+                vocab=self.vocab, catalog=self.catalog,
+            )
+            _save_synthetic_ckpt(
+                p_out, version=999, forecast=True, calc=True, route_summary=True,
+                vocab=self.vocab, catalog=self.catalog,
+            )
+
+            engine = AdvisorEngine(
+                p_in,
+                device="cpu",
+                weights="ema",
+                rules_mode="mask",
+                vocab_dir=_REPO_DIR / "vocab",
+                models_dir=allowed_dir,
+                allow_auto_switch=True,
+            )
+            server = AdvisorTCPServer(("127.0.0.1", 0), engine)
+            host, port = server.server_address
+            th = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            th.start()
+            try:
+                with AdvisorClient(host, port, timeout=30.0) as client:
+                    # 1. hello and list_models must NOT expose raw absolute local filesystem paths
+                    hello = client.hello()
+                    lm = client.list_models(refresh=True)
+                    self.assertTrue(hello["ok"] and lm["ok"])
+                    for resp in (hello, lm):
+                        self.assertNotIn("models_dir", resp)
+                        if "model" in resp and isinstance(resp["model"], dict):
+                            self.assertNotIn("path", resp["model"])
+                        for item in resp["available_models"]:
+                            self.assertNotIn("path", item)
+                            self.assertIn("id", item)
+                            self.assertEqual(item["file"], "SILENT-S35v3-v133333-ema.pt")
+                        blob = json.dumps(resp)
+                        self.assertNotIn(str(allowed_dir.resolve()), blob)
+                        self.assertNotIn(str(p_in.resolve()), blob)
+                        self.assertNotIn(allowed_dir.resolve().as_posix(), blob)
+
+                    # 2. select_model rejects outside absolute .pt path and .. traversal
+                    r_abs = client.select_model(str(p_out.resolve()))
+                    self.assertFalse(r_abs["ok"])
+                    self.assertIn("outside allowed models directories", r_abs["error"])
+                    self.assertNotIn(str(outside_dir.resolve()), r_abs["error"])
+
+                    rel_escape = os.path.relpath(p_out.resolve(), allowed_dir.resolve())
+                    r_trav = client.select_model(rel_escape)
+                    self.assertFalse(r_trav["ok"])
+                    self.assertIn("outside allowed models directories", r_trav["error"])
+
+                    # 3. reload over TCP also rejects outside absolute .pt path and .. traversal
+                    r_rel_abs = client.reload(str(p_out.resolve()))
+                    self.assertFalse(r_rel_abs["ok"])
+                    self.assertIn("outside allowed models directories", r_rel_abs["error"])
+
+                    r_rel_trav = client.reload(rel_escape)
+                    self.assertFalse(r_rel_trav["ok"])
+                    self.assertIn("outside allowed models directories", r_rel_trav["error"])
+
+                    # Active model remains intact after rejected attempts
+                    self.assertEqual(client.hello()["model_file"], "SILENT-S35v3-v133333-ema.pt")
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
+class TestWave3UltAndDreadV170(unittest.TestCase):
+    """v1.7.0 pure-Python Wave3Ult (Calc5/Calc6/Calc6r4) + orb_control_v1 + Dread checks."""
+
+    def test_calc5_calc6_orb_control_v1_hello_ntables_and_error_reset_flags(self) -> None:
+        vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        catalog = Catalog.load(_REPO_DIR / "vocab" / "catalog.json", vocab)
+        with tempfile.TemporaryDirectory() as td:
+            p_c5 = Path(td) / "IRONCLAD-w3c5-v100-ema.pt"
+            _save_synthetic_ckpt(
+                p_c5,
+                version=100,
+                forecast=True,
+                calc=True,
+                route_summary=True,
+                known_draw_positions=True,
+                structured_obs=True,
+                public_inputs_v2=True,
+                calc5_inputs=True,
+                calc6_inputs=False,
+                macro_obs_v1=True,
+                combat_tactical_v2=True,
+                pile_forecast_v1=True,
+                character="IRONCLAD",
+                vocab=vocab,
+                catalog=catalog,
+            )
+            p_c6 = Path(td) / "DEFECT-S61-dread-1207r4orb-h3-v91619-ema.pt"
+            _save_synthetic_ckpt(
+                p_c6,
+                version=91619,
+                forecast=True,
+                calc=True,
+                route_summary=True,
+                known_draw_positions=True,
+                structured_obs=True,
+                public_inputs_v2=True,
+                calc5_inputs=True,
+                calc6_inputs=True,
+                macro_obs_v1=True,
+                combat_tactical_v2=True,
+                pile_forecast_v1=True,
+                crystal_mech_v2=True,
+                orb_control_v1=True,
+                character="DEFECT",
+                vocab=vocab,
+                catalog=catalog,
+            )
+
+            # Series character inference for new S61 / S54 / S59 / S60 series codes
+            self.assertEqual(infer_character_from_ckpt_name(Path("s61-h3-v91619.pt"), probe_file=False), "DEFECT")
+            self.assertEqual(infer_character_from_ckpt_name(Path("s54-h18-v58646.pt"), probe_file=False), "SILENT")
+            self.assertEqual(infer_character_from_ckpt_name(Path("s59-v221552.pt"), probe_file=False), "SILENT")
+            self.assertEqual(infer_character_from_ckpt_name(Path("s60-v234502.pt"), probe_file=False), "FOOL")
+
+            # Calc5: reset_flags=67107611, N_TABLES=30
+            eng5 = AdvisorEngine(p_c5, device="cpu", weights="ema", rules_mode="mask", ux_guard=True)
+            self.assertEqual(eng5.model.reset_flags, 67107611)
+            self.assertEqual(eng5.model.expected_n_tables, 30)
+            self.assertEqual(eng5.model.allowed_n_tables, (30,))
+            h5 = eng5.hello()
+            self.assertEqual(h5["server_version"], "1.7.4")
+            self.assertEqual(h5["reset_flags"], 67107611)
+            self.assertTrue(h5["model"]["tokenizer"]["calc5_inputs"])
+            self.assertFalse(h5["model"]["tokenizer"]["calc6_inputs"])
+            self.assertFalse(h5["model"]["model_config"]["orb_control_v1"])
+
+            f30 = _pack_obs_frame(
+                vocab_hash=vocab.hash, catalog_hash=catalog.hash, map_nodes=3,
+                include_forecast=True, include_calc=True, include_struct_ref=True,
+                include_public_v2=True, include_calc5=True, include_calc6=False,
+            )
+            r5 = eng5.infer(req_id=1, game="g5", frame_bytes=f30)
+            self.assertTrue(r5["ok"])
+            self.assertEqual(r5["reset_flags"], 67107611)
+
+            # Calc6 + orb_control_v1 over TCP: reset_flags=134216475, N_TABLES=32
+            eng6 = AdvisorEngine(
+                p_c6, device="cpu", weights="ema", rules_mode="mask",
+                models_dir=Path(td), allow_auto_switch=False, ux_guard=True,
+            )
+            self.assertEqual(eng6.model.reset_flags, 134216475)
+            self.assertEqual(eng6.model.expected_n_tables, 32)
+            self.assertEqual(eng6.model.allowed_n_tables, (32,))
+
+            server = AdvisorTCPServer(("127.0.0.1", 0), eng6)
+            port = server.server_address[1]
+            thr = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            thr.start()
+            try:
+                with AdvisorClient("127.0.0.1", port, timeout=10.0) as client:
+                    h6 = client.hello()
+                    self.assertEqual(h6["server_version"], "1.7.4")
+                    self.assertEqual(h6["reset_flags"], 134216475)
+                    self.assertEqual(h6["model"]["tokenizer"]["reset_flags"], 134216475)
+                    self.assertTrue(h6["model"]["tokenizer"]["calc5_inputs"])
+                    self.assertTrue(h6["model"]["tokenizer"]["calc6_inputs"])
+                    self.assertTrue(h6["model"]["model_config"]["orb_control_v1"])
+
+                    # Stale 27-table frame triggers reset_flags_mismatch with reset_flags=134216475
+                    f27 = _pack_obs_frame(
+                        vocab_hash=vocab.hash, catalog_hash=catalog.hash, map_nodes=3,
+                        include_forecast=True, include_calc=True, include_struct_ref=True,
+                        include_public_v2=True,
+                    )
+                    rmm = client.infer(1, "g6", f27)
+                    self.assertFalse(rmm["ok"])
+                    self.assertEqual(rmm["error"], "reset_flags_mismatch")
+                    self.assertEqual(rmm["reset_flags"], 134216475)
+
+                    # Valid 32-table frame succeeds
+                    f32 = _pack_obs_frame(
+                        vocab_hash=vocab.hash, catalog_hash=catalog.hash, map_nodes=3,
+                        include_forecast=True, include_calc=True, include_struct_ref=True,
+                        include_public_v2=True, include_calc5=True, include_calc6=True,
+                    )
+                    rok = client.infer(2, "g6", f32)
+                    self.assertTrue(rok["ok"])
+                    self.assertEqual(rok["reset_flags"], 134216475)
+
+                    # Non-mismatch TCP error reply also includes active reset_flags for hot-switch sync
+                    rerr = client.call({"op": "unknown_op_v170"})
+                    self.assertFalse(rerr["ok"])
+                    self.assertEqual(rerr["reset_flags"], 134216475)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
+class TestAppleM1MpsCompatibilityV171(unittest.TestCase):
+    """v1.7.1 Apple M1 (AGXMetalG13X) MPS int64-atomic avoidance & auto-fallback guards."""
+
+    def test_no_int64_scatter_reduce_or_index_add_in_full_wave3ult_forward(self) -> None:
+        from torch.utils._python_dispatch import TorchDispatchMode
+
+        vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        catalog = Catalog.load(_REPO_DIR / "vocab" / "catalog.json", vocab)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "DEFECT-w3ult-mps-v171-ema.pt"
+            _save_synthetic_ckpt(
+                p,
+                version=171,
+                forecast=True,
+                calc=True,
+                route_summary=True,
+                known_draw_positions=True,
+                structured_obs=True,
+                public_inputs_v2=True,
+                calc5_inputs=True,
+                calc6_inputs=True,
+                class_deck_mech=True,
+                crystal_mech=True,
+                crystal_mech_v2=True,
+                macro_obs_v1=True,
+                combat_tactical_v2=True,
+                pile_forecast_v1=True,
+                orb_control_v1=True,
+                fool_control_v1=True,
+                defect_detail_v1=True,
+                ironclad_control_v1=True,
+                ironclad_control_v2=True,
+                silent_control_v1=True,
+                silent_control_v2=True,
+                regent_control_v1=True,
+                regent_control_v2=True,
+                necro_control_v1=True,
+                necro_control_v2=True,
+                character="DEFECT",
+                vocab=vocab,
+                catalog=catalog,
+            )
+            eng = AdvisorEngine(p, device="cpu", weights="ema", rules_mode="mask", ux_guard=False)
+            bad_ops: list[str] = []
+
+            class _NoInt64AtomicMode(TorchDispatchMode):
+                def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+                    fn = str(func)
+                    if ("scatter_reduce" in fn or "index_add" in fn) and args and isinstance(args[0], torch.Tensor):
+                        if args[0].dtype == torch.int64:
+                            bad_ops.append(f"{fn}(self={tuple(args[0].shape)}, dtype=int64)")
+                    return func(*args, **(kwargs or {}))
+
+            f32 = _pack_obs_frame(
+                vocab_hash=vocab.hash,
+                catalog_hash=catalog.hash,
+                map_nodes=3,
+                include_forecast=True,
+                include_calc=True,
+                include_struct_ref=True,
+                include_public_v2=True,
+                include_calc5=True,
+                include_calc6=True,
+            )
+            with _NoInt64AtomicMode():
+                warmup_model(eng.model)
+                res = eng.infer(req_id=1, game="mps_guard", frame_bytes=f32)
+                self.assertTrue(res["ok"])
+                # Also exercise crystal_mech & crystal_mech_v2 fallback tool branch (_id_big_tool == -1)
+                for cm_attr in ("crystal_mech", "crystal_mech_v2"):
+                    cm = getattr(eng.model.net, cm_attr, None)
+                    if cm is not None:
+                        prev_id = cm._id_big_tool
+                        cm._id_big_tool = -1
+                        try:
+                            warmup_model(eng.model)
+                        finally:
+                            cm._id_big_tool = prev_id
+
+            self.assertEqual(bad_ops, [], f"int64 scatter_reduce/index_add breaks Apple M1 MPS: {bad_ops}")
+
+    def test_reload_model_auto_fallback_to_cpu_on_mps_runtime_error(self) -> None:
+        from unittest import mock
+
+        vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        catalog = Catalog.load(_REPO_DIR / "vocab" / "catalog.json", vocab)
+        with tempfile.TemporaryDirectory() as td:
+            p1 = Path(td) / "SILENT-S35v3-v100-ema.pt"
+            p2 = Path(td) / "IRONCLAD-S49-v200-ema.pt"
+            _save_synthetic_ckpt(p1, version=100, character="SILENT", vocab=vocab, catalog=catalog)
+            _save_synthetic_ckpt(
+                p2, version=200, structured_obs=True, public_inputs_v2=True,
+                character="IRONCLAD", vocab=vocab, catalog=catalog,
+            )
+
+            eng = AdvisorEngine(p1, device="cpu", weights="ema", rules_mode="mask", models_dir=Path(td))
+            real_load = infer_mod.load_model
+            fake_mps = torch.device("mps")
+            mps_err = RuntimeError(
+                'Failed to created pipeline state object, error: Error Domain=AGXMetalG13X Code=3 '
+                '"Unsupported float atomic operation for given target."'
+            )
+
+            # 1) Under device_spec == "auto", switching models retries cleanly on CPU when MPS fails
+            eng.device_spec = "auto"
+            eng.device = fake_mps
+            calls: list[str] = []
+
+            def _fake_load(ckpt, *, device, **kw):
+                calls.append(device.type)
+                if device.type == "mps":
+                    raise mps_err
+                return real_load(ckpt, device=device, **kw)
+
+            with mock.patch.object(infer_mod, "load_model", side_effect=_fake_load):
+                resp = eng.select_model(p2.name)
+            self.assertTrue(resp["ok"])
+            self.assertEqual(calls, ["mps", "cpu"])
+            self.assertEqual(eng.device.type, "cpu")
+            self.assertEqual(eng.model.device.type, "cpu")
+            self.assertEqual(eng.model.ckpt_path.resolve(), p2.resolve())
+
+            # 2) Under explicit device_spec == "mps", switching MUST raise without silent fallback
+            eng.device_spec = "mps"
+            eng.device = fake_mps
+            calls.clear()
+            with mock.patch.object(infer_mod, "load_model", side_effect=_fake_load):
+                with self.assertRaises(RuntimeError):
+                    eng.select_model(p1.name)
+            self.assertEqual(calls, ["mps"])
+
+    def test_infer_runtime_auto_fallback_to_cpu_on_mps_error(self) -> None:
+        vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        catalog = Catalog.load(_REPO_DIR / "vocab" / "catalog.json", vocab)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "IRONCLAD-S49-v300-ema.pt"
+            _save_synthetic_ckpt(
+                p, version=300,
+                forecast=True, calc=True, route_summary=True, known_draw_positions=True,
+                structured_obs=True, public_inputs_v2=True,
+                character="IRONCLAD", vocab=vocab, catalog=catalog,
+            )
+            eng = AdvisorEngine(p, device="cpu", weights="ema", rules_mode="mask", ux_guard=False)
+            eng.device_spec = "auto"
+            eng.device = torch.device("mps")
+            eng.model.device = torch.device("mps")
+
+            f27 = _pack_obs_frame(
+                vocab_hash=vocab.hash,
+                catalog_hash=catalog.hash,
+                map_nodes=2,
+                include_forecast=True,
+                include_calc=True,
+                include_struct_ref=True,
+                include_public_v2=True,
+            )
+            orig_batch_to = infer_mod.batch_to
+            seen_devs: list[str] = []
+
+            def _fail_mps_batch_to(b, dev, non_blocking=False):
+                seen_devs.append(dev.type)
+                if dev.type == "mps":
+                    raise RuntimeError("Simulated AGXMetalG13X runtime MPS error")
+                return orig_batch_to(b, dev, non_blocking=non_blocking)
+
+            from unittest import mock
+            with mock.patch.object(infer_mod, "batch_to", side_effect=_fail_mps_batch_to):
+                res = eng.infer(req_id=1, game="rt_mps", frame_bytes=f27)
+            self.assertTrue(res["ok"])
+            self.assertEqual(seen_devs, ["mps", "cpu"])
+            self.assertEqual(eng.device.type, "cpu")
+            self.assertEqual(eng.model.device.type, "cpu")
 
 
 if __name__ == "__main__":

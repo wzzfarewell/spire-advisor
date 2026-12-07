@@ -58,6 +58,12 @@ public sealed class EncoderOptions
     /// <summary>RESET flag CALC4_TRUTH (bit 24): Sandpit instant-kill, EOT AoE kill deduction, PublicV2 EndTurnCanKill/TriggerArmed truth, and STRUCT_REF EventLoseRelic/EventGainRelic (default OFF).</summary>
     public bool Calc4Truth;
 
+    /// <summary>RESET flag CALC5_TRUTH (bit 25): POT_CALC counterfactuals, SLIPPERY cap, EXPLOSIVE direct-kill/countdown, X-cost EFFECTIVE_X sentinel, and Dread GLOBAL.ACT_DOMINION (default OFF).</summary>
+    public bool Calc5Truth;
+
+    /// <summary>RESET flag CALC6_TRUTH (bit 26): Death-Guard phase-knockout split, Queen Bound 1-per-turn constraint, Defect Orb Evoke/Overflow solver, Necro In-Hand Doom/Summon solver, Surrounded.Facing/CrabRage, Plow/Shriek stun threshold, and shop potion slot lock (default OFF).</summary>
+    public bool Calc6Truth;
+
     /// <summary>
     /// Independent switches for all PublicInputsV2 rule-truth corrections (active iff PublicInputsV2 && Fix*).
     /// Each defaults to true when PublicInputsV2 is ON and may be disabled independently via env vars
@@ -120,6 +126,8 @@ public sealed class EncoderOptions
             CalcNecroRegentTruth = (flags & ResetFlag.CalcNecroRegentTruth) != 0,
             CalcClassTruthMisc = (flags & ResetFlag.CalcClassTruthMisc) != 0,
             Calc4Truth = (flags & ResetFlag.Calc4Truth) != 0,
+            Calc5Truth = (flags & ResetFlag.Calc5Truth) != 0,
+            Calc6Truth = (flags & ResetFlag.Calc6Truth) != 0,
             FixDisintegrationCalc = !EnvDisabled("SPIREHOST_DISABLE_DISINTEGRATION_FIX"),
             FixPoisonDoomPhase = !EnvDisabled("SPIREHOST_DISABLE_POISON_PHASE_FIX"),
             FixAdroitBlock = !EnvDisabled("SPIREHOST_DISABLE_ADROIT_BLOCK_FIX"),

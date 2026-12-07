@@ -1,17 +1,15 @@
 # SpireAdvisor — Slay the Spire 2 AI Advisor & Auto-Play Mod
 
-> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.6.0**）。内置零 Python 自动引导本地推理服务，完整支持全 6 角色（铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
+> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.7.4**）。内置零 Python 自动引导本地推理服务（国内多镜像自动测速与防龟速下载），完整支持全 6 角色最新 1207 专精控制架构（`fool_control_v1` / `defect_detail_v1`+12L / `ironclad/silent/regent/necro_control_v1+v2`）、Wave3Ult（`Calc5`/`Calc6`/`Calc6r4`）与恐惧模式（Dread / `orb_control_v1`）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、顶栏实时胜率、局面估值 V、游戏画面 Top-K 高亮框，支持游戏内手动选模与角色不匹配提醒，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
 >
-> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.6.0**), backed by an auto-managed zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server supporting all 6 characters. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
+> **English Summary**: Real-time AI tactical advisor overlay, native top-bar live win-rate indicator, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.7.4**), backed by an auto-managed pure-Python zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server with full 1207 per-character control modules (`fool_control_v1`, `defect_detail_v1` / 12L Defect, `ironclad/silent/regent/necro_control_v1+v2`), Wave3Ult (`Calc5`/`Calc6`/`Calc6r4`), & Dread-mode (`orb_control_v1`) support across all 6 characters, automatic fastest-mirror probing, and live in-game manual model selection. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
 
 ---
 
-## What's New in v1.6.0 / v1.6.0 更新亮点
+## What's New in v1.7.4 / v1.7.4 更新亮点
 
-- **Full 6-Role A10 19M EMA Support / 完整支持全部 6 个角色 19M EMA 新权重**：Full native support for **Ironclad（铁甲战士）**, **Silent（静默猎手）**, **Defect（故障机器人）**, **Regent（储君）**, **Necrobinder（亡灵契约师）**, and **Fool（愚者）**, with automatic per-character hot-switching and dynamic `reset_flags` negotiation (`795` / `6939` / `16775963` / `33553179`) while preserving 100% backward compatibility with `SpireNet v2.0` and `v1.1` weights.
-- **PublicInputsV2, Calc3 (`16775963`) & Calc4 (`33553179`) Encoder Parity / 公开观测协议与 Calc3/Calc4 精准结算**：Upgrades both the C# fair-play `ObsEncoder` (`ObsEncoder.PublicV2.cs`, `ObsEncoder.Structured.cs`, Tables 21–26, `TriggerArmed`, `ReturnsNextTurn`, Calc3 + Calc4 truth & event `STRUCT_REF` roles 6/7) and pure-Python `server/spire/` (`public_inputs_v2.py`, `pubv2_rms.py`, `structured_obs.py`) with exact bit-for-bit inference parity and checkpoint-inherited `--rules-mode ckpt`.
-- **Crystal Sphere, Class/Deck & Fool Mechanism Modules / 全角色机制与小游戏增强**：Adds pure-Python `crystal_mech.py`, `class_deck_mech.py`, and `fool_mech.py` alongside Regent `random_ban_input`, Batch 0/1/2 `CycleBan` & `UXGuard` rule parity (Table 26 pre-inference, `BOWLER_HAT`/`DRAGON_FRUIT` gold-relic ordering, refined potion-discard relic exemptions), and Defect DarkOrb target tie-break parity.
-- **Includes all v1.5.0 fixes / 包含 v1.5.0 全部修复**：Trial event popup fix, hardened zero-Python bootstrap (`~11 MB` portable Python 3.11, Windows Job Object process-tree cleanup, `.bootstrap.lock`, broken venv/pip self-healing), and non-blocking main-thread server restarts.
+- **Native Top-Bar Live Win-Rate Indicator / 游戏顶栏实时胜率显示（默认开启，可设置开关）**：Adds a native-styled live win-rate indicator (`胜率 84.2%` / `Win 84.2%`) inside `NTopBar.RightContainer` immediately to the left of the run timer (`NRunTimer`), matching STS2's Kreon Bold top-bar typography and win-rate color coding. Controlled independently of `F8` (stays visible and updating even when the main recommendation panel is hidden) via the new **`顶栏实时胜率` / `Top-Bar Win Rate`** toggle in `F11` Settings (`show_topbar_winrate`, enabled by default).
+- **Includes All v1.7.3 / v1.7.2 / v1.7.1 / v1.7.0 Features / 包含全部 v1.7.3–v1.7.0 特性**：Pandora's Box RNG double-evaluation fix in `DrawKnowledgeTracker`, full 6-role 1207 control modules (`fool_control_v1`, `defect_detail_v1` + 12L Defect, `ironclad/silent/regent/necro_control_v1+v2`, bit-exact `max_logit_diff == 0.0`), Apple M1 MPS zero-`int64`-atomic guarantee & `--device auto` reload/infer CPU fallback, Wave3Ult (`Calc5`/`Calc6`/`Calc6r4`) & Dread (`orb_control_v1`), 100% backward compatibility (`1130all` / `v2.0` / `v2.1` / `rf=795`), Pandora's Box screen auto-confirm fix, and `FoulPotion` shop/FakeMerchant/Map usability fix.
 
 ---
 
@@ -23,7 +21,7 @@
 - **Single-Step Assist (`F9`, OFF by default)**: Enable via the in-game Settings menu (`F11`) or `"assist_click_enabled": true` in config to execute the #1 recommended action one click at a time.
 - **Watchable Auto-Play (`F10`, OFF by default)**: Human-paced automatic play through the game's normal UI entry points, with configurable delays, hover-tooltip anti-blocking hygiene (never hijacks OS cursor), automatic shop inventory opening before purchases, `CardSelect` anti-stall handling, Fairy-in-a-Bottle / Lizard Tail revival guard, Trial event popup guard, duplicate-card argmax parity, optional `auto_restart` (OFF by default; defaults to `AUTO` / `-1` follow-last-run), and optional `background_keep_alive` while auto-play is active.
 - **UXGuard (ON by default, `--no-ux-guard` to disable)**: Zero-win-rate-loss polish that ends turn immediately on guaranteed safe poison lethal, prevents re-opening skipped card rewards on the same floor, and blocks pointless potion discards across Combat, Map, Rest, Reward, Shop (including protecting potions bought during the current shop visit), and Event (including post-victory `THE_ARCHITECT` and Sozu checks).
-- **Multi-Character Auto Model Switching & Hot-Add**: Place multiple character checkpoints across all 6 roles (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) in `models/` — or drop new `.pt` files in while running — and the server automatically switches models and negotiates `reset_flags` (`795` / `6939` / `16775963` / `33553179`) when you start a run (or pin one via `--model` / `--ckpt`).
+- **Multi-Character Auto Model Switching & Hot-Add**: Place multiple character checkpoints across all 6 roles (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) in `models/` — or drop new `.pt` files in while running — and the server automatically switches models and negotiates `reset_flags` (`795` / `6939` / `16775963` / `33553179` / `67107611` / `134216475`) when you start a run (or pin one via `F11` Settings / `--model` / `--ckpt`).
 - **Fair-Play & Safe**: Uses the exact public observation encoder (`mod/HostSrc/`) — never reads draw order, RNG seeds, or unrevealed rooms; never mutates game rules or save files.
 
 ---
@@ -32,17 +30,18 @@
 
 ```text
 spire-advisor/
-├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.6.0)
+├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.7.4)
 │   ├── src/                 # Entry, Config, AdvisorLoop, AutoPlay, Assist, Hud, Highlighter, Scanner, Net
-│   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3 + Calc4) & Driver types
+│   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3 + Calc4 + Calc5 + Calc6r4) & Driver types
 │   ├── Shim/                # Compile-time access shims
 │   └── refs/                # Compile-time game reference DLLs (gitignored; see mod/refs/README.md)
 ├── server/                  # Lightweight local Python TCP inference server (no web/broadcast bloat)
 │   ├── advisor_server.py    # TCP server CLI (default 127.0.0.1:47800)
 │   ├── infer.py             # Checkpoint loader, CycleBan + PublicHistory, SpireNet forward, UXGuard v6
+│   ├── mirror_probe.py      # Pure-stdlib parallel PyPI/PyTorch mirror speed probe & SHA-256 wheel verifier
 │   ├── protocol.py          # Length-prefixed TCP wire protocol
 │   ├── ux_guard.py          # UXGuard v6 zero-loss inference polish
-│   ├── spire/               # Pure-Python SpireNet, Tokenizer, PublicInputsV2, StructuredObs, CrystalMech, ClassDeckMech, FoolMech & Mech modules
+│   ├── spire/               # Pure-Python SpireNet, Tokenizer, Wave3Ult (Calc5/Calc6/MacroObs/CombatTacticalV2/PileForecast/CrystalMechV2/OrbControlV1) & legacy modules
 │   ├── tests/               # Self-contained automated server & UXGuard tests
 │   ├── requirements.txt     # torch>=2.2, numpy>=1.26
 │   ├── start_server.ps1     # Windows zero-Python auto-bootstrap launcher
@@ -140,6 +139,7 @@ Most timing & behavior settings can be adjusted live in-game via **`F11`** (or t
 | `server_host` / `server_port` | `127.0.0.1` / `47800` | Inference server address |
 | `auto_manage_server` | `true` | Auto-start bundled Python server on game launch and auto-stop on game exit (passive if an external server is already listening) |
 | `models_dir` | `""` (auto) | Custom directory for `.pt` checkpoints (empty = `%LOCALAPPDATA%\SpireAdvisor\models`) |
+| `selected_model` | `"auto"` | `"auto"` (auto-match by character) or a manually pinned `.pt` filename (changeable live in `F11` Settings) |
 | `server_device` / `server_python` | `"auto"` / `""` | Device (`auto`/`cuda`/`mps`/`cpu`) & optional explicit `python.exe`/`python3` override for managed server |
 | `language` | `"auto"` | `"auto"` (follow game language), `"zh"`, or `"en"` |
 | `scan_interval_ms` | `100` | Decision-point scan interval in ms |

@@ -961,6 +961,15 @@ def build_class_deck_relic_table(
     return tbl, cd_th
 
 
+_BBCODE_TAG_RE = re.compile(r"\[/?[a-zA-Z0-9_#=.-]+\]")
+_TRADER_ENERGY_GAIN_RE = re.compile(
+    r"(?:(?:gain|with)\s+(?:an?\s+additional\s+)?(?:\{[^}]*energyicons[^}]*\}|\d+\s+energy)"
+    r"|energy\s+is\s+now\s+conserved)"
+)
+_TRADER_POS_DRAW_RE = re.compile(r"\bdraw\s+(?:a\s+card|that\s+many|\d+|\{[^}]+\})")
+_TRADER_NEG_DRAW_RE = re.compile(r"\bdraw\s+(?:\{[^}]+\}|\d+)\s+(?:fewer|less)\b|\bdraw\s+(?:fewer|less)\b")
+
+
 def parse_relic_trader_desc(name: str, rec: Mapping[str, Any] | None) -> np.ndarray:
     """Build 22-dim static relic descriptor ``[rarity(7), pool(8), traits(7)]`` for ``RELIC_TRADER``."""
     vec = np.zeros(N_TRADER_RELIC_DESC, dtype=np.float32)
@@ -969,7 +978,9 @@ def parse_relic_trader_desc(name: str, rec: Mapping[str, Any] | None) -> np.ndar
         return vec
     rar = str(rec.get("rarity") or "")
     pool = str(rec.get("pool") or "")
-    tl = str(rec.get("text") or "").lower()
+    # Strip BBCode markup (e.g. [gold]...[/gold], [blue]...[/blue]) BEFORE keyword matching so
+    # [gold] highlight tags never falsely trigger col 21 (economy/gold).
+    tl = _BBCODE_TAG_RE.sub("", str(rec.get("text") or "")).lower()
 
     for i, r in enumerate(_TRADER_RARITIES):
         if rar == r:
@@ -985,11 +996,12 @@ def parse_relic_trader_desc(name: str, rec: Mapping[str, Any] | None) -> np.ndar
         "FAKE_MERCHANTS_RUG", "WONGO_CUSTOMER_APPRECIATION_BADGE", "CIRCLET",
     ):
         vec[15] = 1.0
-    # [16]: energy relic
-    if "energyicons" in tl or "energy is now conserved" in tl or "gain an additional" in tl and "energy" in tl:
+    # [16]: energy gain relic (guard against cost-threshold conditions like INTIMIDATING_HELMET)
+    if bool(_TRADER_ENERGY_GAIN_RE.search(tl)):
         vec[16] = 1.0
-    # [17]: draw relic
-    if "draw" in tl and "draw pile" not in tl.replace("draw [blue]", "").replace("draw 1", ""):
+    # [17]: draw relic (guard against "draw pile", negative draw like BIG_MUSHROOM, and "Hand you draw" like BELLOWS)
+    tl_no_pile = tl.replace("draw pile", "")
+    if bool(_TRADER_POS_DRAW_RE.search(tl_no_pile)) and not bool(_TRADER_NEG_DRAW_RE.search(tl_no_pile)):
         vec[17] = 1.0
     # [18]: heal / max HP
     if "heal" in tl or "max hp" in tl:
@@ -1001,7 +1013,7 @@ def parse_relic_trader_desc(name: str, rec: Mapping[str, Any] | None) -> np.ndar
     if any(k in tl for k in ("strength", "vigor", "deal", "vulnerable", "double damage", "poison", "doom")):
         vec[20] = 1.0
     # [21]: economy / meta utility
-    if any(k in tl for k in ("gold", "merchant", "shop", "rest site", "potion", "upgrade", "card reward")):
+    if any(k in tl for k in ("gold", "merchant", "shop", "discount", "rest site", "potion", "upgrade", "card reward")):
         vec[21] = 1.0
 
     return vec
@@ -1440,20 +1452,21 @@ class ClassDeckMechModule(nn.Module):
             ref_is_gain = ref_rid_ok & (~ref_is_owned)
             ref_lose_used = ref_is_lose & used_up_rel_mask[ref_flat_key]
 
-            opt_lose_rid_tok = torch.zeros(BT + 1 + sink_bt, device=dev, dtype=torch.long).scatter_reduce(
+            ref_rid_i32 = ref_rid.to(torch.int32)
+            opt_lose_rid_tok = torch.zeros(BT + 1 + sink_bt, device=dev, dtype=torch.int32).scatter_reduce(
                 0,
                 torch.where(ref_is_lose, shared.rel0_tok, sink_bt_rows),
-                ref_rid,
+                ref_rid_i32,
                 reduce="amax",
                 include_self=True,
-            )[:BT]
-            opt_gain_rid_tok = torch.zeros(BT + 1 + sink_bt, device=dev, dtype=torch.long).scatter_reduce(
+            )[:BT].long()
+            opt_gain_rid_tok = torch.zeros(BT + 1 + sink_bt, device=dev, dtype=torch.int32).scatter_reduce(
                 0,
                 torch.where(ref_is_gain, shared.rel0_tok, sink_bt_rows),
-                ref_rid,
+                ref_rid_i32,
                 reduce="amax",
                 include_self=True,
-            )[:BT]
+            )[:BT].long()
             opt_lose_used_tok = torch.zeros(BT + 1 + sink_bt, device=dev, dtype=torch.float32).scatter_reduce(
                 0,
                 torch.where(ref_lose_used, shared.rel0_tok, sink_bt_rows),
@@ -1748,23 +1761,18 @@ class ClassDeckMechModule(nn.Module):
             g_feat = torch.cat([deck_feat_b, combat_feat_b], dim=1)  # (B, 82)
             return card_feat, power_feat, relic_feat, opt_static_feat, row_lose_rid, row_gain_rid, g_feat
 
-    def forward(
+    def project_features(
         self,
-        types: Tensor,
-        raw: Tensor,
-        rel: Tensor,
-        dest: Tensor,
-        B: int,
-        T: int,
+        card_feat: Tensor,
+        power_feat: Tensor,
+        relic_feat: Tensor,
+        opt_static_feat: Tensor,
+        row_lose_rid: Tensor,
+        row_gain_rid: Tensor,
+        g_feat: Tensor,
         out_dtype: torch.dtype,
-        *,
-        shared: MechShared | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
-        """Return ``(ent_delta (M, d), g_pre_delta (B, d), g_post_delta (B, d))`` in ``out_dtype``."""
-        card_feat, power_feat, relic_feat, opt_static_feat, row_lose_rid, row_gain_rid, g_feat = (
-            self.extract_features(types, raw, rel, dest, B, T, shared=shared)
-        )
-        # Ent.CARD, Ent.POWER, Ent.RELIC, Ent.OPTION are strictly disjoint rows -> one fused GEMM
+        """Differentiable projection of pre-extracted ClassDeckMech features into ``out_dtype``."""
         w_opt = self.option_in.weight.to(out_dtype)
         ent_delta = F.linear(
             torch.cat([card_feat, power_feat, relic_feat, opt_static_feat], dim=1).to(out_dtype),
@@ -1778,8 +1786,7 @@ class ClassDeckMechModule(nn.Module):
                 dim=1,
             ),
         )
-        # RELIC_TRADER (LOSE, GAIN) learned relic embeddings via zero-contention LUT lookup
-        M = types.shape[0]
+        M = row_lose_rid.shape[0]
         ar_m = torch.arange(M, device=row_lose_rid.device, dtype=torch.long) % self.n_relic_rows
         lose_lut = F.linear(
             self.lose_relic_emb.weight.to(out_dtype),
@@ -1801,3 +1808,19 @@ class ClassDeckMechModule(nn.Module):
         g_pre_delta = F.linear(g_dt, self.global_in.weight.to(out_dtype))
         g_post_delta = F.linear(g_dt, self.global_post.weight.to(out_dtype))
         return ent_delta, g_pre_delta, g_post_delta
+
+    def forward(
+        self,
+        types: Tensor,
+        raw: Tensor,
+        rel: Tensor,
+        dest: Tensor,
+        B: int,
+        T: int,
+        out_dtype: torch.dtype,
+        *,
+        shared: MechShared | None = None,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """Return ``(ent_delta (M, d), g_pre_delta (B, d), g_post_delta (B, d))`` in ``out_dtype``."""
+        feats = self.extract_features(types, raw, rel, dest, B, T, shared=shared)
+        return self.project_features(*feats, out_dtype)

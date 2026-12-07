@@ -14,6 +14,7 @@ using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Events;
+using MegaCrit.Sts2.Core.Models.Potions;
 using MegaCrit.Sts2.Core.Models.Relics;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Rooms;
@@ -23,8 +24,8 @@ using SpireHost.Driver.Combat;
 
 namespace SpireAdvisor.Decisions;
 
-// The legal-action enumeration of every non-CARD_SELECT decision kind, single seat, ported from the host modules
-// (alt/calc/host/src): each method cites its source. The enumeration reads game state only; what the host keeps as
+// The legal-action enumeration of every non-CARD_SELECT decision kind, single seat, ported from SpireHost:
+// each method cites its source. The enumeration reads game state only; what the host keeps as
 // its own bookkeeping (rest successes, treasure page, reward set, card reward screen) is read from the real UI or the
 // run's public history instead.
 
@@ -606,17 +607,26 @@ public static class RoomDecisions
                 continue;
             }
             d.Add(Verb.DiscardPotion, 0, GameRef.OfPotionSlot(player, i), payload: p);
-            if (TryUiUse(p, player, out Creature? target))
+            if (TryUiUse(p, player, run, d.Kind, out Creature? target))
             {
                 d.Add(Verb.UsePotion, 0, GameRef.OfPotionSlot(player, i), payload: target);
             }
         }
     }
 
-    public static bool TryUiUse(PotionModel p, Player owner, out Creature? target)
+    public static bool TryUiUse(PotionModel p, Player owner, RunState run, DecisionKind kind, out Creature? target)
     {
         target = null;
-        if (p.Usage != PotionUsage.AnyTime || !p.PassesCustomUsabilityCheck)
+        // Vanilla FoulPotion.PassesCustomUsabilityCheck flips false whenever NMerchantInventory.IsOpen == true
+        // (e.g., after buying any item in a shop) and wrongly returns true on MAP over a MerchantRoom.
+        // Match SpireHost (RoomsPatches.cs / EventPatches.cs): legal throughout Shop frames in MerchantRoom
+        // or pre-fight FakeMerchant; Assist.cs automatically closes the shop rug before throwing.
+        bool customOk = p is FoulPotion
+            ? kind == DecisionKind.Shop && (
+                  run.CurrentRoom is MerchantRoom
+                  || (run.CurrentRoom is EventRoom er && er.LocalMutableEvent is FakeMerchant fm && !fm.StartedFight))
+            : p.PassesCustomUsabilityCheck;
+        if (p.Usage != PotionUsage.AnyTime || !customOk)
         {
             return false;
         }

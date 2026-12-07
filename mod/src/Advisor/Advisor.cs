@@ -7,6 +7,7 @@ using Godot;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Runs;
 using SpireAdvisor.Decisions;
+using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using SpireAdvisor.Game;
 using SpireAdvisor.Net;
@@ -29,6 +30,7 @@ public sealed class AdvisorLoop : IDisposable
     private readonly AdvisorClient _client;
     private readonly ManagedServer? _server;
     private readonly Hud _hud;
+    private readonly TopBarWinRate _topBarWinRate;
     private readonly SettingsPanel _settings;
     private readonly Highlighter _marks;
     private readonly AutoPlay _autoPlay;
@@ -36,7 +38,21 @@ public sealed class AdvisorLoop : IDisposable
     private bool _highlightDown, _toggleDown, _detailDown, _assistDown, _autoplayDown, _settingsDown;
     private int _seenConnectGen = -1;
     private string _liveModelName = "";
+    private string _liveModelFile = "";
     private int _liveModelVersion;
+    private string _liveModelCharacter = "";
+    private string _liveFrameCharacter = "";
+    private string _liveSelectionMode = "auto";
+    private string _liveSelectedModel = "auto";
+    private string _autoSwitchError = "";
+    private string _modelSwitchError = "";
+    private readonly List<ModelOption> _availableModels = new List<ModelOption>();
+    private long _controlSerial;
+    private long _pendingSelectSerial;
+    private bool _modelSwitching;
+    private bool _autoPlayMismatchPaused;
+    private int _rfMismatchStreak;
+    private int _lastMismatchRf;
     private double _lastFrameMs;
     private CardSelectKind _shownSelKind;
     private readonly List<CardModel> _shownPicked = new List<CardModel>();
@@ -62,6 +78,7 @@ public sealed class AdvisorLoop : IDisposable
     private ScanState _shownState;
     private string _contextLine = "";
     private JsonObject? _reply;
+    private double? _runPwin;
     private double _encodeMs;
 
     // ---- the previous ASKED decision, until the action taken there is known ----
@@ -118,6 +135,7 @@ public sealed class AdvisorLoop : IDisposable
         _settingsKey = ParseKeyOrDefault(cfg.SettingsKey, Key.F11);
         _hud = new Hud(root, cfg.HudScale, new Vector2(cfg.HudX, cfg.HudY), cfg.StartVisible, cfg.StartDetailed);
         _hud.SetKeysHint(cfg.DetailKey, cfg.ToggleKey, cfg.SettingsKey);
+        _topBarWinRate = new TopBarWinRate(cfg.ShowTopbarWinrate);
         _marks = new Highlighter(root, cfg.HudScale) { Enabled = cfg.HighlightEnabled };
         _settings = new SettingsPanel(
             root,
@@ -132,7 +150,12 @@ public sealed class AdvisorLoop : IDisposable
                 if (_autoPlay.Enabled != wasEnabled)
                 {
                     _autoPlayWarning = "";
-                    Log.Info("settings auto-play -> " + (_autoPlay.Enabled ? "ON" : "OFF"));
+                    _autoPlayMismatchPaused = _autoPlay.Enabled && IsSevereCharacterMismatch();
+                    RefreshBackgroundGuard();
+                    Log.Info("settings auto-play -> " + (_autoPlay.Enabled ? "ON" : "OFF") + (_autoPlayMismatchPaused ? " (paused: mismatch)" : ""));
+                    UpdateHeaderModel();
+                    UpdateMismatchWarning();
+                    ConnectionStatus(null);
                 }
             },
             server);
@@ -147,6 +170,8 @@ public sealed class AdvisorLoop : IDisposable
         {
             _autoPlay.ApplyConfig(_cfg);
             _marks.Enabled = _cfg.HighlightEnabled;
+            _topBarWinRate.Enabled = _cfg.ShowTopbarWinrate;
+            _topBarWinRate.Sync(IsInSoloRun());
             _lastMarked = -1;
             RefreshBackgroundGuard();
             Render();
@@ -156,6 +181,9 @@ public sealed class AdvisorLoop : IDisposable
             _lastMarked = -1;
             _nextScan = 0;
         };
+        _settings.SelectModelRequested = RequestSelectModel;
+        _settings.RefreshModelsRequested = () => RequestListModels(refresh: true);
+        SyncSettingsModelState();
         _hud.OpenSettings = () => _settings.Toggle();
         _hud.Moved = p =>
         {
@@ -167,7 +195,19 @@ public sealed class AdvisorLoop : IDisposable
 
     public void Dispose()
     {
+        try { _topBarWinRate.Dispose(); } catch { }
         try { _client.Dispose(); } catch { }
+    }
+
+    private bool IsInSoloRun()
+    {
+        RunManager? rm = RunManager.Instance;
+        if (rm == null || !rm.IsInProgress)
+        {
+            return false;
+        }
+        RunState? state = rm.DebugOnlyGetState();
+        return state != null && state.Players.Count == 1;
     }
 
     private void RefreshBackgroundGuard()
@@ -196,7 +236,14 @@ public sealed class AdvisorLoop : IDisposable
             double now = _clock.Elapsed.TotalMilliseconds;
             Keys();
             CheckReconnect();
+            PollControlReplies();
             PollReply();
+            if (!_client.Connected && _runPwin.HasValue)
+            {
+                _runPwin = null;
+                _topBarWinRate.SetWinRate(null);
+            }
+            _topBarWinRate.Sync(IsInSoloRun());
             if (now >= _nextScan)
             {
                 _nextScan = now + _cfg.ScanIntervalMs;
@@ -218,7 +265,23 @@ public sealed class AdvisorLoop : IDisposable
             }
             _lastFrameMs = now;
             _settings.Tick(now);
-            _autoPlay.Tick(this, now, paused: _settings.Visible);
+            bool mismatchPaused = _autoPlay.Enabled && IsSevereCharacterMismatch();
+            if (mismatchPaused != _autoPlayMismatchPaused)
+            {
+                _autoPlayMismatchPaused = mismatchPaused;
+                if (mismatchPaused)
+                {
+                    Log.Warn($"autoplay paused due to character/model mismatch (run={CurrentRunCharacterId()}, model={_liveModelCharacter}, file={_liveModelFile})");
+                }
+                else if (_autoPlay.Enabled)
+                {
+                    Log.Info($"autoplay resumed after character/model match (run={CurrentRunCharacterId()}, model={_liveModelCharacter}, file={_liveModelFile})");
+                }
+                UpdateHeaderModel();
+                UpdateMismatchWarning();
+                ConnectionStatus(null);
+            }
+            _autoPlay.Tick(this, now, paused: _settings.Visible || mismatchPaused || _modelSwitching);
             if (didStep)
             {
                 _lastError = "";
@@ -248,7 +311,7 @@ public sealed class AdvisorLoop : IDisposable
         _prevAction = -1;
         _prevActionStep = -1;
         _nextScan = 0;
-        Log.Info($"encoder reset_flags -> {flags} (known_draw={_frames.Encoder.Options.KnownDrawPositions}, structured_refs={_frames.Encoder.Options.StructuredRefs}, public_inputs_v2={_frames.Encoder.Options.PublicInputsV2}, calc3_bits=0x{((flags >> 14) & 0x3FF):X3}, calc4={_frames.Encoder.Options.Calc4Truth})");
+        Log.Info($"encoder reset_flags -> {flags} (known_draw={_frames.Encoder.Options.KnownDrawPositions}, structured_refs={_frames.Encoder.Options.StructuredRefs}, public_inputs_v2={_frames.Encoder.Options.PublicInputsV2}, calc3_bits=0x{((flags >> 14) & 0x3FF):X3}, calc4={_frames.Encoder.Options.Calc4Truth}, calc5={_frames.Encoder.Options.Calc5Truth}, calc6={_frames.Encoder.Options.Calc6Truth})");
         return true;
     }
 
@@ -265,6 +328,20 @@ public sealed class AdvisorLoop : IDisposable
         }
         _seenConnectGen = cgen;
         bool multiplayer = IsMultiplayer;
+        _rfMismatchStreak = 0;
+        _lastMismatchRf = 0;
+        _modelSwitching = false;
+        _modelSwitchError = "";
+        _liveModelName = "";
+        _liveModelFile = "";
+        _liveModelVersion = 0;
+        _liveModelCharacter = "";
+        _liveFrameCharacter = "";
+        _autoSwitchError = "";
+        if (_client.Hello != null)
+        {
+            ApplyModelMetaFromReply(_client.Hello, isFullHello: true);
+        }
         if (_client.Hello?["model"]?["tokenizer"]?["reset_flags"] is JsonValue hrf && hrf.TryGetValue(out int helloRf))
         {
             ApplyResetFlags(helloRf);
@@ -285,9 +362,380 @@ public sealed class AdvisorLoop : IDisposable
             _prevAction = -1;
             _prevActionStep = -1;
         }
-        _liveModelName = "";
-        _liveModelVersion = 0;
         _nextScan = 0;
+
+        // Re-apply persisted manual model selection automatically on fresh server connection.
+        string wanted = (_cfg.SelectedModel ?? "auto").Trim();
+        if (!string.IsNullOrEmpty(wanted)
+            && !string.Equals(wanted, "auto", StringComparison.OrdinalIgnoreCase)
+            && (!string.Equals(_liveSelectionMode, "manual", StringComparison.OrdinalIgnoreCase)
+                || (!string.Equals(_liveModelFile, wanted, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(_liveSelectedModel, wanted, StringComparison.OrdinalIgnoreCase))))
+        {
+            RequestSelectModel(wanted);
+        }
+        else
+        {
+            SyncSettingsModelState();
+            UpdateHeaderModel();
+            UpdateMismatchWarning();
+        }
+    }
+
+    private string CurrentRunCharacterId()
+    {
+        if (_shownState == ScanState.NoRun)
+        {
+            return "";
+        }
+        try
+        {
+            RunState? run = RunManager.Instance?.DebugOnlyGetState();
+            if (run != null)
+            {
+                var player = Scanner.IsMultiplayerRun(run) ? LocalContext.GetMe(run)
+                    : run.Players.Count == 1 ? run.Players[0] : null;
+                if (player != null)
+                {
+                    return Labels.NormalizeCharacterId(player.Character.Id.Entry);
+                }
+            }
+        }
+        catch { }
+        return _liveFrameCharacter;
+    }
+
+    private void RequestListModels(bool refresh)
+    {
+        if (!_client.Connected)
+        {
+            PopulateLocalFallbackModels();
+            SyncSettingsModelState();
+            return;
+        }
+        Request req = new Request { Serial = ++_controlSerial };
+        req.Header["op"] = "list_models";
+        req.Header["refresh"] = refresh;
+        _client.PostControl(req);
+    }
+
+    private void RequestSelectModel(string target)
+    {
+        string normalized = string.IsNullOrWhiteSpace(target) ? "auto" : target.Trim();
+        _cfg.SelectedModel = normalized;
+        _modelSwitchError = "";
+        if (!_client.Connected)
+        {
+            SyncSettingsModelState();
+            return;
+        }
+        _modelSwitching = true;
+        Request req = new Request { Serial = ++_controlSerial };
+        _pendingSelectSerial = req.Serial;
+        req.Header["op"] = "select_model";
+        req.Header["model"] = normalized;
+        if (string.Equals(normalized, "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            string runChar = CurrentRunCharacterId();
+            if (!string.IsNullOrEmpty(runChar))
+            {
+                req.Header["character"] = runChar;
+            }
+        }
+        _client.PostControl(req);
+        Log.Info($"requesting model switch -> {normalized}");
+        SyncSettingsModelState();
+        UpdateMismatchWarning();
+        ConnectionStatus(null);
+        Render();
+    }
+
+    private void PopulateLocalFallbackModels()
+    {
+        if (_server == null)
+        {
+            return;
+        }
+        List<string> files = _server.ScanLocalModelFiles();
+        _availableModels.Clear();
+        for (int i = 0; i < files.Count; i++)
+        {
+            string f = files[i];
+            bool active = !string.IsNullOrEmpty(_liveModelFile) && string.Equals(f, _liveModelFile, StringComparison.OrdinalIgnoreCase);
+            _availableModels.Add(new ModelOption(f, GuessCharFromFileName(f), active, false));
+        }
+    }
+
+    private static string GuessCharFromFileName(string name)
+    {
+        string low = (name ?? "").ToLowerInvariant();
+        if (low.Contains("defect") || low.Contains("robot") || low.Contains("故障") || low.Contains("机器人")) return "DEFECT";
+        if (low.Contains("ironclad") || low.Contains("warrior") || low.Contains("铁甲") || low.Contains("战士")) return "IRONCLAD";
+        if (low.Contains("fool") || low.Contains("愚者")) return "FOOL";
+        if (low.Contains("regent") || low.Contains("储君")) return "REGENT";
+        if (low.Contains("necrobinder") || low.Contains("necro") || low.Contains("亡灵") || low.Contains("契约师")) return "NECROBINDER";
+        if (low.Contains("silent") || low.Contains("静默") || low.Contains("猎手")) return "SILENT";
+        return "";
+    }
+
+    private void ApplyModelMetaFromReply(JsonObject reply, bool isFullHello)
+    {
+        if (reply["model"] is JsonObject mo)
+        {
+            string? name = (string?)mo["name"];
+            if (!string.IsNullOrEmpty(name)) _liveModelName = name;
+            string? file = (string?)mo["file"];
+            if (!string.IsNullOrEmpty(file)) _liveModelFile = file;
+            string? ch = (string?)mo["character"];
+            if (!string.IsNullOrEmpty(ch)) _liveModelCharacter = Labels.NormalizeCharacterId(ch);
+            else if (isFullHello) _liveModelCharacter = "";
+            if (mo["version"] is JsonValue mv && mv.TryGetValue(out int mvi))
+            {
+                _liveModelVersion = mvi;
+            }
+        }
+        else if (reply["model"] is JsonValue rmn && rmn.TryGetValue(out string? rmName) && !string.IsNullOrEmpty(rmName))
+        {
+            _liveModelName = rmName;
+        }
+        if (reply["version"] is JsonValue rmv && rmv.TryGetValue(out int rmVer))
+        {
+            _liveModelVersion = rmVer;
+        }
+        if (reply["model_file"] is JsonValue mf && mf.TryGetValue(out string? mfStr) && !string.IsNullOrEmpty(mfStr))
+        {
+            _liveModelFile = mfStr;
+        }
+        if (reply.ContainsKey("model_character"))
+        {
+            string? mc = reply["model_character"] is JsonValue mcv && mcv.TryGetValue(out string? mcs) ? mcs : null;
+            _liveModelCharacter = string.IsNullOrEmpty(mc) ? "" : Labels.NormalizeCharacterId(mc);
+        }
+        if (reply.ContainsKey("frame_character"))
+        {
+            string? fc = reply["frame_character"] is JsonValue fcv && fcv.TryGetValue(out string? fcs) ? fcs : null;
+            if (!string.IsNullOrEmpty(fc))
+            {
+                _liveFrameCharacter = Labels.NormalizeCharacterId(fc);
+            }
+        }
+        if (reply["selection_mode"] is JsonValue smv && smv.TryGetValue(out string? smStr) && !string.IsNullOrEmpty(smStr))
+        {
+            _liveSelectionMode = smStr;
+        }
+        if (reply["selected_model"] is JsonValue selV && selV.TryGetValue(out string? selStr) && !string.IsNullOrEmpty(selStr))
+        {
+            _liveSelectedModel = selStr;
+        }
+        if (reply.ContainsKey("auto_switch_error"))
+        {
+            string? err = reply["auto_switch_error"] is JsonValue ev && ev.TryGetValue(out string? es) ? es : null;
+            _autoSwitchError = err ?? "";
+        }
+        if (reply["available_models"] is JsonArray arr)
+        {
+            _availableModels.Clear();
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is not JsonObject item) continue;
+                string file = (string?)item["file"] ?? "";
+                if (string.IsNullOrEmpty(file)) continue;
+                string id = (string?)item["id"] ?? file;
+                string ch = item["character"] is JsonValue cv && cv.TryGetValue(out string? cs) && !string.IsNullOrEmpty(cs)
+                    ? Labels.NormalizeCharacterId(cs)
+                    : "";
+                bool active = item["active"]?.GetValue<bool>() == true;
+                bool failed = item["failed"]?.GetValue<bool>() == true;
+                _availableModels.Add(new ModelOption(file, ch, active, failed, id));
+            }
+        }
+        else if (!string.IsNullOrEmpty(_liveModelFile) && _availableModels.Count > 0)
+        {
+            // Keep Active indicator synced after infer auto-switches even before list_models runs.
+            for (int i = 0; i < _availableModels.Count; i++)
+            {
+                ModelOption cur = _availableModels[i];
+                bool act = string.Equals(cur.File, _liveModelFile, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(cur.Id, _liveSelectedModel, StringComparison.OrdinalIgnoreCase);
+                if (cur.Active != act)
+                {
+                    _availableModels[i] = new ModelOption(cur.File, cur.Character, act, cur.Failed, cur.Id);
+                }
+            }
+        }
+    }
+
+    private void PollControlReplies()
+    {
+        while (true)
+        {
+            JsonObject? reply = _client.TakeControlReply(out long cserial);
+            if (reply == null)
+            {
+                return;
+            }
+            if (reply["ok"]?.GetValue<bool>() != true)
+            {
+                string err = (string?)reply["error"] ?? "unknown error";
+                Log.Warn($"control request #{cserial} failed: {err}");
+                if (cserial == _pendingSelectSerial)
+                {
+                    _modelSwitching = false;
+                    _modelSwitchError = err;
+                }
+                else if (_availableModels.Count == 0)
+                {
+                    PopulateLocalFallbackModels();
+                }
+                SyncSettingsModelState();
+                UpdateMismatchWarning();
+                ConnectionStatus(null);
+                continue;
+            }
+            string op = (string?)reply["op"] ?? "";
+            ApplyModelMetaFromReply(reply, isFullHello: op == "select_model");
+            if (op == "select_model" || cserial == _pendingSelectSerial)
+            {
+                _modelSwitching = false;
+                _modelSwitchError = "";
+                _serverError = "";
+                _rfMismatchStreak = 0;
+                _lastMismatchRf = 0;
+                if (reply["reset_flags"] is JsonValue rfv && rfv.TryGetValue(out int rf))
+                {
+                    ApplyResetFlags(rf);
+                }
+                else if (reply["model"]?["tokenizer"]?["reset_flags"] is JsonValue mrf && mrf.TryGetValue(out int mrfVal))
+                {
+                    ApplyResetFlags(mrfVal);
+                }
+                if (!IsMultiplayer && _shownState == ScanState.Ask && (_lastHash != 0 || _step > 0))
+                {
+                    _skipNextStepIncrement = true;
+                }
+                _lastHash = 0;
+                _reply = null;
+                _runPwin = null;
+                _topBarWinRate.SetWinRate(null);
+                _askedOpen = false;
+                _prevAction = -1;
+                _prevActionStep = -1;
+                _nextScan = 0;
+                if (IsMultiplayer)
+                {
+                    ClearMultiplayerDecision();
+                }
+                Log.Info($"model switched -> file={_liveModelFile} char={_liveModelCharacter} mode={_liveSelectionMode} rf={_frames.CurrentResetFlags}");
+            }
+            SyncSettingsModelState();
+            UpdateHeaderModel();
+            UpdateMismatchWarning();
+            ConnectionStatus(null);
+            Render();
+        }
+    }
+
+    private bool IsSevereCharacterMismatch()
+    {
+        if (!string.IsNullOrEmpty(_modelSwitchError))
+        {
+            return true;
+        }
+        if (!_client.Connected)
+        {
+            return false;
+        }
+        string runChar = CurrentRunCharacterId();
+        string modelChar = _liveModelCharacter;
+        return !string.IsNullOrEmpty(runChar)
+            && !string.IsNullOrEmpty(modelChar)
+            && !string.Equals(runChar, modelChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private string? BuildMismatchWarning(out bool severe)
+    {
+        severe = false;
+        bool zh = Labels.Chinese;
+        string pausedNote = _autoPlay.Enabled
+            ? (zh ? "（自动爬塔已暂停）" : " (Auto-Play paused)")
+            : "";
+        if (!string.IsNullOrEmpty(_modelSwitchError))
+        {
+            severe = true;
+            return (zh ? $"⚠ 切换模型失败：{_modelSwitchError}" : $"⚠ Model switch failed: {_modelSwitchError}") + pausedNote;
+        }
+        if (!_client.Connected)
+        {
+            return null;
+        }
+        string runChar = CurrentRunCharacterId();
+        string modelChar = _liveModelCharacter;
+        if (!string.IsNullOrEmpty(runChar) && !string.IsNullOrEmpty(modelChar)
+            && !string.Equals(runChar, modelChar, StringComparison.OrdinalIgnoreCase))
+        {
+            severe = true;
+            string runName = Labels.CharacterName(runChar);
+            string modelName = Labels.CharacterName(modelChar);
+            string fileNote = string.IsNullOrEmpty(_liveModelFile) ? _liveModelName : _liveModelFile;
+            if (string.Equals(_liveSelectionMode, "manual", StringComparison.OrdinalIgnoreCase))
+            {
+                return (zh
+                    ? $"⚠ 角色与模型不匹配：当前【{runName}】，已手动固定【{modelName}】模型（{fileNote}）— 请按 {_cfg.SettingsKey} 切回自动或更换模型"
+                    : $"⚠ Character/model mismatch: playing [{runName}] with pinned [{modelName}] model ({fileNote}) — press {_cfg.SettingsKey} to switch or restore Auto") + pausedNote;
+            }
+            if (!string.IsNullOrEmpty(_autoSwitchError))
+            {
+                return (zh
+                    ? $"⚠ 自动切换【{runName}】模型失败：{_autoSwitchError}（当前仍使用【{modelName}】模型）"
+                    : $"⚠ Auto-switch for [{runName}] failed: {_autoSwitchError} (still using [{modelName}] model)") + pausedNote;
+            }
+            return (zh
+                ? $"⚠ 角色与模型不匹配：当前【{runName}】，模型目录未找到对应权重，当前使用【{modelName}】模型 — 请放入对应 .pt 或按 {_cfg.SettingsKey} 手动切换"
+                : $"⚠ Character/model mismatch: playing [{runName}], no matching .pt in models/ (using [{modelName}] model) — add {runName} .pt or press {_cfg.SettingsKey}") + pausedNote;
+        }
+        if (!string.IsNullOrEmpty(_autoSwitchError) && !string.IsNullOrEmpty(runChar))
+        {
+            severe = false;
+            return zh
+                ? $"⚠ 自动切换模型异常：{_autoSwitchError}"
+                : $"⚠ Auto-switch warning: {_autoSwitchError}";
+        }
+        return null;
+    }
+
+    private void UpdateMismatchWarning()
+    {
+        string? warn = BuildMismatchWarning(out bool severe);
+        _hud.SetWarning(warn, severe);
+        SyncSettingsModelState(warn, severe);
+    }
+
+    private void SyncSettingsModelState()
+    {
+        string? warn = BuildMismatchWarning(out bool severe);
+        SyncSettingsModelState(warn, severe);
+    }
+
+    private void SyncSettingsModelState(string? warn, bool severe)
+    {
+        if (!_client.Connected && _availableModels.Count == 0)
+        {
+            PopulateLocalFallbackModels();
+        }
+        string mode = _client.Connected
+            ? _liveSelectionMode
+            : (string.Equals(_cfg.SelectedModel, "auto", StringComparison.OrdinalIgnoreCase) ? "auto" : "manual");
+        string selected = _client.Connected ? _liveSelectedModel : (_cfg.SelectedModel ?? "auto");
+        _settings.SetModelState(
+            _availableModels,
+            mode,
+            selected,
+            _client.Connected ? (string.IsNullOrEmpty(_liveModelFile) ? _liveModelName : _liveModelFile) : "",
+            _liveModelCharacter,
+            CurrentRunCharacterId(),
+            _modelSwitching,
+            warn,
+            severe);
     }
 
     private void Keys()
@@ -326,7 +774,9 @@ public sealed class AdvisorLoop : IDisposable
         {
             _autoPlay.Enabled = !_autoPlay.Enabled;
             _autoPlayWarning = "";
-            Log.Info("hotkey auto-play -> " + (_autoPlay.Enabled ? "ON" : "OFF"));
+            _autoPlayMismatchPaused = _autoPlay.Enabled && IsSevereCharacterMismatch();
+            RefreshBackgroundGuard();
+            Log.Info("hotkey auto-play -> " + (_autoPlay.Enabled ? "ON" : "OFF") + (_autoPlayMismatchPaused ? " (paused: mismatch)" : ""));
             _settings.RefreshFromConfig();
             ConnectionStatus(null);
             Render();
@@ -373,6 +823,8 @@ public sealed class AdvisorLoop : IDisposable
         _lastHash = 0;
         _shownSerial = -1;
         _reply = null;
+        _runPwin = null;
+        _topBarWinRate.SetWinRate(null);
         _shownActions.Clear();
         _shownLabels.Clear();
         _shownPicked.Clear();
@@ -393,6 +845,9 @@ public sealed class AdvisorLoop : IDisposable
         _autoSteps = 0;
         _skipNextStepIncrement = false;
         _serverError = "";
+        _liveFrameCharacter = "";
+        _rfMismatchStreak = 0;
+        _lastMismatchRf = 0;
         InputLog.Events.Clear();
     }
 
@@ -445,6 +900,7 @@ public sealed class AdvisorLoop : IDisposable
             _hud.ClearRows();
             _hud.SetMetrics(null, null, null, null, null);
             _marks.Clear();
+            UpdateMismatchWarning();
             return;
         }
         if (r.State == ScanState.Busy)
@@ -457,6 +913,7 @@ public sealed class AdvisorLoop : IDisposable
             _marks.Clear();
             _lastMarked = -1;
             ConnectionStatus(Labels.Chinese ? "等待中 · " + BusyText(r.Note) : "waiting · " + r.Note);
+            UpdateMismatchWarning();
             return;
         }
         Decision d = r.Decision;
@@ -482,6 +939,7 @@ public sealed class AdvisorLoop : IDisposable
         if (sameDecision && !resuming)
         {
             ConnectionStatus(null);
+            UpdateMismatchWarning();
             if (!_settings.Visible && _lastMarked < 0 && ((_shownSerial == _serial && _reply != null) || _shownState == ScanState.Auto))
             {
                 Render();
@@ -769,8 +1227,12 @@ public sealed class AdvisorLoop : IDisposable
             && ReferenceEquals(activeRun, _scanner.Context?.Run);
         bool currentReply = serial == _serial && currentEpisode;
         bool flagsMismatch = string.Equals((string?)reply["error"], "reset_flags_mismatch", StringComparison.Ordinal);
+        if (currentEpisode)
+        {
+            ApplyModelMetaFromReply(reply, isFullHello: false);
+        }
         // Configuration belongs to the episode, while action rows belong to one decision.
-        if ((currentReply || (currentEpisode && multiplayer && flagsMismatch))
+        if ((currentReply || (currentEpisode && flagsMismatch))
             && reply["reset_flags"] is JsonValue rfv && rfv.TryGetValue(out int rf))
         {
             bool changed = ApplyResetFlags(rf);
@@ -780,9 +1242,38 @@ public sealed class AdvisorLoop : IDisposable
                 if (changed && multiplayer)
                 {
                     ClearMultiplayerDecision();
+                    _runPwin = null;
+                    _topBarWinRate.SetWinRate(null);
                 }
-                if (!changed)
+                if (changed)
                 {
+                    _rfMismatchStreak = 0;
+                    _lastMismatchRf = rf;
+                }
+                else
+                {
+                    if (_lastMismatchRf == rf)
+                    {
+                        _rfMismatchStreak++;
+                    }
+                    else
+                    {
+                        _lastMismatchRf = rf;
+                        _rfMismatchStreak = 1;
+                    }
+                    if (_rfMismatchStreak >= 2)
+                    {
+                        _shownSerial = serial;
+                        _reply = null;
+                        _serverError = Labels.Chinese
+                            ? $"观测协议不匹配 (reset_flags={rf})：请确认 SpireAdvisor Mod 与本地推理服务已同步更新到同一版本"
+                            : $"Frame schema mismatch (reset_flags={rf}): ensure SpireAdvisor mod and inference server are updated to the same version";
+                        UpdateHeaderModel();
+                        UpdateMismatchWarning();
+                        ConnectionStatus(null);
+                        Render();
+                        return;
+                    }
                     _lastHash = 0;
                     _reply = null;
                     _askedOpen = false;
@@ -794,6 +1285,8 @@ public sealed class AdvisorLoop : IDisposable
                     _skipNextStepIncrement = true;
                 }
                 _nextScan = 0;
+                UpdateHeaderModel();
+                UpdateMismatchWarning();
                 return;
             }
         }
@@ -820,18 +1313,15 @@ public sealed class AdvisorLoop : IDisposable
                     ? "当前推理服务不支持多人建议，请更新并重启测试包内的 server。"
                     : "This inference server does not support multiplayer advice. Update and restart the bundled server.")
                 : (Labels.Chinese ? "推理服务报错: " : "server error: ") + error;
-            _hud.SetStatus(_serverError);
+            UpdateHeaderModel();
+            UpdateMismatchWarning();
+            ConnectionStatus(null);
+            Render();
             return;
         }
+        _rfMismatchStreak = 0;
+        _lastMismatchRf = 0;
         _serverError = "";
-        if (reply["model"] is JsonValue rmn && rmn.TryGetValue(out string? rmName) && !string.IsNullOrEmpty(rmName))
-        {
-            _liveModelName = rmName;
-        }
-        if (reply["version"] is JsonValue rmv && rmv.TryGetValue(out int rmVer))
-        {
-            _liveModelVersion = rmVer;
-        }
         _shownSerial = serial;
         _reply = reply;
         if (_shownState == ScanState.Ask)
@@ -850,7 +1340,11 @@ public sealed class AdvisorLoop : IDisposable
             string? status = busy;
             if (string.IsNullOrEmpty(status))
             {
+                bool waitingInfer = _shownState is ScanState.Ask or ScanState.Auto && (_shownSerial != _serial || _reply == null);
                 status = !string.IsNullOrEmpty(_serverError) ? _serverError
+                    : _modelSwitching ? (Labels.Chinese ? "⏳ 正在切换并加载模型…" : "⏳ Switching & loading model…")
+                    : waitingInfer ? (Labels.Chinese ? "⏳ 正在推理 / 切换模型…" : "⏳ Thinking / switching model…")
+                    : _autoPlayMismatchPaused ? (Labels.Chinese ? "⏸ 自动爬塔已暂停：角色与模型不匹配（切换匹配模型后自动恢复）" : "⏸ Auto-Play paused: character/model mismatch (resumes once matched)")
                     : !string.IsNullOrEmpty(_autoPlayWarning) ? _autoPlayWarning
                     : null;
             }
@@ -901,14 +1395,21 @@ public sealed class AdvisorLoop : IDisposable
                 break;
 
             case ManagedServerState.InstallingDeps:
-                _hud.SetStatus(zh
-                    ? "首次启动：正在安装 PyTorch / NumPy（仅首次需 1~3 分钟，安装完自动连接）…"
-                    : "First-time setup: installing PyTorch / NumPy (1–3 min once, auto-connects when done)…");
-                _hud.SetQuickActions(new (string, Action)[]
                 {
-                    (zh ? "📄 查看进度日志" : "📄 View Setup Log", srv.OpenLogFile),
-                });
-                break;
+                    string prog = srv.Detail;
+                    _hud.SetStatus(string.IsNullOrEmpty(prog)
+                        ? (zh
+                            ? "首次启动：正在安装 PyTorch / NumPy（自动测速选源，仅首次需 1~3 分钟）…"
+                            : "First-time setup: installing PyTorch / NumPy (auto-selecting fastest mirror)…")
+                        : (zh
+                            ? $"首次启动：{prog}"
+                            : $"First-time setup: {prog}"));
+                    _hud.SetQuickActions(new (string, Action)[]
+                    {
+                        (zh ? "📄 查看进度日志" : "📄 View Setup Log", srv.OpenLogFile),
+                    });
+                    break;
+                }
 
             case ManagedServerState.Starting:
             case ManagedServerState.Idle:
@@ -977,14 +1478,23 @@ public sealed class AdvisorLoop : IDisposable
                 modelVer = hvi;
             }
         }
-        string autoBadge = _autoPlay.Enabled ? (Labels.Chinese ? " · 自动运行" : " · AUTO") : "";
+        string modePrefix = string.Equals(_liveSelectionMode, "manual", StringComparison.OrdinalIgnoreCase)
+            ? (Labels.Chinese ? "[手动] " : "[Pin] ")
+            : "";
+        string autoBadge = !_autoPlay.Enabled
+            ? ""
+            : _autoPlayMismatchPaused
+                ? (Labels.Chinese ? " · 自动暂停(不匹配)" : " · AUTO PAUSED")
+                : (Labels.Chinese ? " · 自动运行" : " · AUTO");
         if (!string.IsNullOrEmpty(modelLabel))
         {
-            _hud.SetModel(modelLabel + (modelVer > 0 ? " · v" + modelVer : "") + autoBadge);
+            _hud.SetModel(modePrefix + modelLabel + (modelVer > 0 ? " · v" + modelVer : "") + autoBadge);
         }
         else if (_autoPlay.Enabled)
         {
-            _hud.SetModel(Labels.Chinese ? "自动运行" : "AUTO");
+            _hud.SetModel(_autoPlayMismatchPaused
+                ? (Labels.Chinese ? "自动暂停(不匹配)" : "AUTO PAUSED")
+                : (Labels.Chinese ? "自动运行" : "AUTO"));
         }
         else
         {
@@ -995,6 +1505,7 @@ public sealed class AdvisorLoop : IDisposable
     private void Render()
     {
         UpdateHeaderModel();
+        UpdateMismatchWarning();
         if (_shownState is ScanState.NoRun or ScanState.Busy)
         {
             return;
@@ -1021,11 +1532,13 @@ public sealed class AdvisorLoop : IDisposable
             List<HudRow> pending = new List<HudRow>();
             for (int i = 0; i < Math.Min(_shownLabels.Count, _cfg.TopN); i++)
             {
-                pending.Add(new HudRow { Text = _shownLabels[i], Prob = 0, DeltaLogit = 0 });
+                pending.Add(new HudRow { Text = _shownLabels[i], Prob = 0, DeltaLogit = 0, Pending = true });
             }
             string pendingFooter = localChoice
                 ? (Labels.Chinese ? "当前唯一可用操作" : "Only available action")
-                : (Labels.Chinese ? "推理中…" : "thinking…");
+                : _modelSwitching
+                    ? (Labels.Chinese ? "切换模型中…" : "switching model…")
+                    : (Labels.Chinese ? "推理中…" : "thinking…");
             if (localChoice)
             {
                 _hud.SetMetrics(null, null, null, null, null);
@@ -1038,7 +1551,13 @@ public sealed class AdvisorLoop : IDisposable
             return;
         }
         bool inCombat = reply["hp_pred"] != null && reply["hp_pred"]!.GetValueKind() != System.Text.Json.JsonValueKind.Null;
-        _hud.SetMetrics(Num(reply["pwin"]), Num(reply["value"]), inCombat ? Num(reply["hp_pred"]) : null, Num(reply["floors_pred"]),
+        double? pwin = Num(reply["pwin"]);
+        if (pwin.HasValue)
+        {
+            _runPwin = pwin;
+            _topBarWinRate.SetWinRate(_runPwin);
+        }
+        _hud.SetMetrics(pwin, Num(reply["value"]), inCombat ? Num(reply["hp_pred"]) : null, Num(reply["floors_pred"]),
             Num(reply["infer_ms"]) + _encodeMs);
         JsonArray acts = (JsonArray)reply["actions"]!;
         // Collapse identical actions (e.g. duplicate cards in hand) while STRICTLY preserving the server's

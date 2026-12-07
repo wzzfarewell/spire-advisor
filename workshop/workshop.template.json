@@ -8,5 +8,5 @@
   ],
   "dependencies": [],
   "contentDescriptors": [],
-  "changeNote": "v1.6.0: Full 6-role A10 19M EMA support (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) with PublicInputsV2 (15131), FoolMech, Calc3 encoder parity, UXGuard v6 card-reward pre-inference, and full v2.0/v1.1 weight backward compatibility."
+  "changeNote": "v1.7.3: Fix Pandora's Box RNG double-evaluation bug in DrawKnowledgeTracker (skip out-of-combat transforms/upgrades + Harmony ref single-materialization); includes all v1.7.0–v1.7.2 updates (full 6-role 1207 control modules: fool_control_v1 / defect_detail_v1 / ironclad,silent,regent,necro_control_v1+v2, Wave3Ult Calc6r4 & Dread orb_control_v1, Apple M1 MPS zero-int64-atomic fix, FoulPotion shop fix, Pandora's Box auto-confirm)."
 }

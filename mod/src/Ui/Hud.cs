@@ -12,6 +12,7 @@ public struct HudRow
     public double DeltaLogit;
     public bool Banned;
     public bool Best;
+    public bool Pending;
 }
 
 /// <summary>
@@ -50,6 +51,10 @@ public sealed class Hud
     private readonly Label _floors;
     private readonly Label _latency;
     private readonly Label _context;
+    private readonly PanelContainer _warningPanel;
+    private readonly StyleBoxFlat _warningStyle;
+    private readonly Label _warning;
+    private bool _warningSevere;
     private readonly Label _status;
     private readonly HBoxContainer _actionBar;
     private readonly Button[] _actionBtns = new Button[3];
@@ -128,6 +133,24 @@ public sealed class Hud
         _context = MakeLabel(v, "", 14, Gold);
         _context.ClipText = true;
         _context.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+
+        _warningPanel = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore, Visible = false };
+        _warningStyle = new StyleBoxFlat
+        {
+            BgColor = new Color(0.28f, 0.14f, 0.04f, 0.88f),
+            BorderColor = new Color(Mid, 0.92f),
+        };
+        _warningStyle.SetBorderWidthAll(Math.Max(1, (int)(1 * scale)));
+        _warningStyle.SetCornerRadiusAll(Math.Max(3, (int)(6 * scale)));
+        _warningStyle.ContentMarginLeft = 8 * scale;
+        _warningStyle.ContentMarginRight = 8 * scale;
+        _warningStyle.ContentMarginTop = 4 * scale;
+        _warningStyle.ContentMarginBottom = 4 * scale;
+        _warningPanel.AddThemeStyleboxOverride("panel", _warningStyle);
+        v.AddChild(_warningPanel);
+        _warning = MakeLabel(_warningPanel, "", 13, Mid, bold: true);
+        _warning.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+
         _status = MakeLabel(v, "", 14, Mid);
         _status.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         _status.Visible = false;
@@ -353,6 +376,25 @@ public sealed class Hud
 
     public void SetModel(string text) => _model.Text = text;
 
+    public void SetWarning(string? text, bool severe = false)
+    {
+        bool vis = !string.IsNullOrEmpty(text);
+        string t = text ?? "";
+        if (_warningPanel.Visible != vis || _warning.Text != t || _warningSevere != severe)
+        {
+            _warningPanel.Visible = vis;
+            _warning.Text = t;
+            _warningSevere = severe;
+            Color accent = severe ? Bad : Mid;
+            _warningStyle.BgColor = severe
+                ? new Color(0.30f, 0.07f, 0.06f, 0.92f)
+                : new Color(0.28f, 0.14f, 0.04f, 0.88f);
+            _warningStyle.BorderColor = new Color(accent, 0.92f);
+            _warning.AddThemeColorOverride("font_color", accent);
+            ResetSize();
+        }
+    }
+
     public void SetStatus(string? text)
     {
         bool vis = !string.IsNullOrEmpty(text);
@@ -441,15 +483,15 @@ public sealed class Hud
         r.Rank.Text = row.Best ? "▶" : rank;
         r.Rank.AddThemeColorOverride("font_color", row.Best ? Gold : GoldDim);
         r.Text.Text = row.Text;
-        r.Text.AddThemeColorOverride("font_color", row.Banned ? Muted : row.Best ? Gold : Cream);
+        r.Text.AddThemeColorOverride("font_color", (row.Banned || row.Pending) ? Muted : row.Best ? Gold : Cream);
         r.Style.BgColor = row.Best ? new Color(Gold, 0.13f) : new Color(0, 0, 0, 0);
-        float w = (float)Math.Clamp(row.Prob, 0, 1) * BarWidth * _scale;
-        r.Fill.Size = new Vector2(Math.Max(w, row.Prob > 0 ? 2 * _scale : 0), 10 * _scale);
+        float w = row.Pending ? 0f : (float)Math.Clamp(row.Prob, 0, 1) * BarWidth * _scale;
+        r.Fill.Size = new Vector2(Math.Max(w, (!row.Pending && row.Prob > 0) ? 2 * _scale : 0), 10 * _scale);
         r.Fill.Color = row.Best ? BarBest : BarFill;
-        r.Pct.Text = row.Banned ? "—" : (row.Prob * 100).ToString(row.Prob >= 0.995 ? "0" : row.Prob >= 0.1 ? "0.0" : "0.00") + "%";
-        r.Pct.AddThemeColorOverride("font_color", row.Best ? Gold : Cream);
+        r.Pct.Text = row.Pending ? "…" : row.Banned ? "—" : (row.Prob * 100).ToString(row.Prob >= 0.995 ? "0" : row.Prob >= 0.1 ? "0.0" : "0.00") + "%";
+        r.Pct.AddThemeColorOverride("font_color", row.Pending ? Muted : row.Best ? Gold : Cream);
         r.Delta.Visible = Detailed;
-        r.Delta.Text = row.Banned ? "ban" : "Δ" + row.DeltaLogit.ToString("0.00");
+        r.Delta.Text = row.Pending ? "…" : row.Banned ? "ban" : "Δ" + row.DeltaLogit.ToString("0.00");
     }
 
     public void ClearRows()

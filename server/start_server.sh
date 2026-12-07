@@ -1,5 +1,5 @@
 #!/bin/sh
-# Start the SpireAdvisor local TCP inference server on macOS (Apple Silicon / Intel) or Linux.
+# Start the SpireAdvisor (v1.7.4 / STS2 v0.114.0) local TCP inference server on macOS (Apple Silicon / Intel) or Linux.
 # Creates ~/.spireadvisor/venv (Python 3.10-3.13, or auto-downloads portable Python 3.11)
 # and installs torch + numpy on first run.
 set -eu
@@ -14,6 +14,7 @@ VENV_DIR="${SPIREADVISOR_VENV:-$BASE_DIR/venv}"
 CKPT="${SPIREADVISOR_CKPT:-}"
 MODEL="${SPIREADVISOR_MODEL:-auto}"
 MODELS_DIR="${SPIREADVISOR_MODELS_DIR:-$REPO_DIR/models}"
+EXTRA_MODELS_DIRS=""
 VOCAB_DIR="${SPIREADVISOR_VOCAB_DIR:-$REPO_DIR/vocab}"
 PORT="${SPIREADVISOR_PORT:-47800}"
 DEVICE="${SPIREADVISOR_DEVICE:-auto}"
@@ -31,6 +32,13 @@ while [ $# -gt 0 ]; do
         --ckpt)           CKPT="$2"; shift 2 ;;
         --model)          MODEL="$2"; shift 2 ;;
         --models-dir)     MODELS_DIR="$2"; shift 2 ;;
+        --extra-models-dir)
+            if [ -n "$EXTRA_MODELS_DIRS" ]; then
+                EXTRA_MODELS_DIRS="${EXTRA_MODELS_DIRS}:$2"
+            else
+                EXTRA_MODELS_DIRS="$2"
+            fi
+            shift 2 ;;
         --vocab-dir)      VOCAB_DIR="$2"; shift 2 ;;
         --port)           PORT="$2"; shift 2 ;;
         --device)         DEVICE="$2"; shift 2 ;;
@@ -66,6 +74,20 @@ if [ -z "$CKPT" ]; then
             break
         fi
     done
+    if [ "$HAS_PT" = "0" ] && [ -n "$EXTRA_MODELS_DIRS" ]; then
+        OLD_IFS="$IFS"
+        IFS=':'
+        for emd in $EXTRA_MODELS_DIRS; do
+            for cand in "$emd"/*.pt; do
+                if [ -f "$cand" ]; then
+                    HAS_PT=1
+                    break
+                fi
+            done
+            [ "$HAS_PT" = "1" ] && break
+        done
+        IFS="$OLD_IFS"
+    fi
     if [ "$HAS_PT" = "0" ]; then
         echo "[SA_STAGE] NO_MODELS"
         echo "[提示] 未在 $MODELS_DIR 目录中找到 .pt 模型权重文件。" >&2
@@ -176,6 +198,27 @@ find_python3() {
     return 1
 }
 
+verify_file_sha256() {
+    TARGET_FILE="$1"
+    WANT_SHA="$2"
+    [ -f "$TARGET_FILE" ] || return 1
+    [ -n "$WANT_SHA" ] || return 1
+    GOT_SHA=""
+    if command -v sha256sum >/dev/null 2>&1; then
+        GOT_SHA=$(sha256sum "$TARGET_FILE" | awk '{print $1}')
+    elif command -v shasum >/dev/null 2>&1; then
+        GOT_SHA=$(shasum -a 256 "$TARGET_FILE" | awk '{print $1}')
+    elif command -v openssl >/dev/null 2>&1; then
+        GOT_SHA=$(openssl dgst -sha256 "$TARGET_FILE" | awk '{print $NF}')
+    else
+        echo "Error: no SHA-256 verification tool (sha256sum/shasum/openssl) found." >&2
+        return 1
+    fi
+    GOT_SHA=$(printf '%s' "$GOT_SHA" | tr 'A-F' 'a-f')
+    WANT_SHA=$(printf '%s' "$WANT_SHA" | tr 'A-F' 'a-f')
+    [ "$GOT_SHA" = "$WANT_SHA" ]
+}
+
 install_portable_python() {
     PORTABLE_PY="$BASE_DIR/python/bin/python3"
     if [ -x "$PORTABLE_PY" ] && "$PORTABLE_PY" -c 'import sys, venv, ssl; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
@@ -185,11 +228,25 @@ install_portable_python() {
     OS_NAME=$(uname -s)
     ARCH_NAME=$(uname -m)
     TRIPLE=""
+    EXPECTED_SHA256=""
+    # Official astral-sh/python-build-standalone 20261124 SHA256SUMS for cpython-3.11.18+20261124-*-install_only_stripped.tar.gz
     case "${OS_NAME}:${ARCH_NAME}" in
-        Darwin:arm64|Darwin:aarch64) TRIPLE="aarch64-apple-darwin" ;;
-        Darwin:x86_64)               TRIPLE="x86_64-apple-darwin" ;;
-        Linux:x86_64)                TRIPLE="x86_64-unknown-linux-gnu" ;;
-        Linux:aarch64|Linux:arm64)   TRIPLE="aarch64-unknown-linux-gnu" ;;
+        Darwin:arm64|Darwin:aarch64)
+            TRIPLE="aarch64-apple-darwin"
+            EXPECTED_SHA256="e9840948169972436f80241773458cdb95923a639f652c01bdc3f1066e45f113"
+            ;;
+        Darwin:x86_64)
+            TRIPLE="x86_64-apple-darwin"
+            EXPECTED_SHA256="3dd4e8c5fb66e8fa9bfcf5cb79d1c199d95aa04e93f9eedcc341e9622812165f"
+            ;;
+        Linux:x86_64)
+            TRIPLE="x86_64-unknown-linux-gnu"
+            EXPECTED_SHA256="d873f435e58d396a18858d4f52a335f1abe8cea385cb9d411ec511f958249d54"
+            ;;
+        Linux:aarch64|Linux:arm64)
+            TRIPLE="aarch64-unknown-linux-gnu"
+            EXPECTED_SHA256="564634e82b57d0b7bb98172594614a693a716bf2c5b33a66a2716c19ffb0233e"
+            ;;
         *) return 1 ;;
     esac
 
@@ -208,16 +265,22 @@ install_portable_python() {
         "https://registry.npmmirror.com/-/binary/python-build-standalone/${TAG}/${FNAME_RAW}" \
         "https://github.com/astral-sh/python-build-standalone/releases/download/${TAG}/${FNAME_ESC}"
     do
+        GOT_ARC=0
         if command -v curl >/dev/null 2>&1; then
             if curl -fsSL --connect-timeout 10 --speed-limit 65536 --speed-time 10 --max-time 180 -o "$TMP_ARC" "$URL" >&2; then
-                DL_OK=1
-                break
+                GOT_ARC=1
             fi
         elif command -v wget >/dev/null 2>&1; then
             if wget -q -O "$TMP_ARC" "$URL" >&2; then
+                GOT_ARC=1
+            fi
+        fi
+        if [ "$GOT_ARC" = "1" ]; then
+            if verify_file_sha256 "$TMP_ARC" "$EXPECTED_SHA256"; then
                 DL_OK=1
                 break
             fi
+            echo "Warning: SHA-256 mismatch for $URL; deleting and trying next mirror..." >&2
         fi
         rm -f -- "$TMP_ARC"
     done
@@ -237,45 +300,227 @@ install_portable_python() {
     return 0
 }
 
+write_default_mirrors() {
+    MODE="$1"
+    OUT_FILE="$2"
+    : > "$OUT_FILE"
+    if [ "$MODE" = "pytorch-cpu" ]; then
+        if [ -n "${SPIREADVISOR_TORCH_INDEX:-}" ]; then
+            printf '自定义镜像|%s|-|-1|-|-|-\n' "$SPIREADVISOR_TORCH_INDEX" >> "$OUT_FILE"
+        fi
+        cat >> "$OUT_FILE" <<'EOF'
+清华 PyTorch CPU 镜像|https://mirrors.tuna.tsinghua.edu.cn/pytorch/whl/cpu/|mirrors.tuna.tsinghua.edu.cn|-1|-|-|-
+南大 PyTorch CPU 镜像|https://mirrors.nju.edu.cn/pytorch/whl/cpu/|mirrors.nju.edu.cn|-1|-|-|-
+交大 PyTorch CPU 镜像|https://mirror.sjtu.edu.cn/pytorch-wheels/cpu/|mirror.sjtu.edu.cn|-1|-|-|-
+官方 PyTorch CPU 源|https://download.pytorch.org/whl/cpu/|download.pytorch.org|-1|-|-|-
+EOF
+    else
+        if [ -n "${SPIREADVISOR_PIP_INDEX:-}" ]; then
+            printf '自定义镜像|%s|-|-1|-|-|-\n' "$SPIREADVISOR_PIP_INDEX" >> "$OUT_FILE"
+        fi
+        cat >> "$OUT_FILE" <<'EOF'
+阿里云镜像|https://mirrors.aliyun.com/pypi/simple/|mirrors.aliyun.com|-1|-|-|-
+腾讯云镜像|https://mirrors.cloud.tencent.com/pypi/simple/|mirrors.cloud.tencent.com|-1|-|-|-
+清华镜像|https://pypi.tuna.tsinghua.edu.cn/simple/|pypi.tuna.tsinghua.edu.cn|-1|-|-|-
+华为云镜像|https://repo.huaweicloud.com/repository/pypi/simple/|repo.huaweicloud.com|-1|-|-|-
+中科大镜像|https://pypi.mirrors.ustc.edu.cn/simple/|pypi.mirrors.ustc.edu.cn|-1|-|-|-
+官方 PyPI|https://pypi.org/simple/|pypi.org|-1|-|-|-
+EOF
+    fi
+}
+
+probe_mirrors_to_file() {
+    MODE="$1"
+    OUT_FILE="$2"
+    NO_WHEEL_FLAG="${3:-}"
+    MIRROR_PROBE="$SERVER_DIR/mirror_probe.py"
+    rm -f -- "$OUT_FILE"
+    if [ -f "$MIRROR_PROBE" ]; then
+        if [ -n "$NO_WHEEL_FLAG" ]; then
+            "$VENV_DIR/bin/python" -X utf8 -u "$MIRROR_PROBE" probe --mode "$MODE" --no-wheel --out "$OUT_FILE" >/dev/null 2>&1 || true
+        else
+            "$VENV_DIR/bin/python" -X utf8 -u "$MIRROR_PROBE" probe --mode "$MODE" --out "$OUT_FILE" >/dev/null 2>&1 || true
+        fi
+    fi
+    if [ ! -s "$OUT_FILE" ]; then
+        write_default_mirrors "$MODE" "$OUT_FILE"
+    fi
+}
+
+pip_install_with_index() {
+    EXTRA_PIP_ARGS="$1"
+    M_IDX="$2"
+    M_HOST="$3"
+    LOCAL_WHL="$4"
+    OTHER_REQ="$5"
+
+    if [ -n "$LOCAL_WHL" ] && [ -f "$LOCAL_WHL" ]; then
+        if [ -s "$OTHER_REQ" ]; then
+            # shellcheck disable=SC2086
+            "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
+                -i "$M_IDX" "$LOCAL_WHL" -r "$OTHER_REQ"
+        else
+            # shellcheck disable=SC2086
+            "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
+                -i "$M_IDX" "$LOCAL_WHL"
+        fi
+        return $?
+    fi
+
+    # shellcheck disable=SC2086
+    "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
+        -i "$M_IDX" -r "$REQ_TXT"
+    return $?
+}
+
 run_pip_install_with_mirrors() {
     EXTRA_PIP_ARGS="$1"
+    WHEEL_DIR="$2"
+    MIRROR_PROBE="$SERVER_DIR/mirror_probe.py"
+    PYPI_LIST="$WHEEL_DIR/_pypi_mirrors.txt"
+    TORCH_LIST="$WHEEL_DIR/_torch_mirrors.txt"
+    OTHER_REQ="$WHEEL_DIR/_req_other.txt"
+
     # On Linux without NVIDIA GPU, use CPU-only PyTorch index (~180 MB vs ~2.5 GB CUDA wheel).
     LINUX_CPU=0
     if [ "$(uname -s)" = "Linux" ] && ! command -v nvidia-smi >/dev/null 2>&1; then
         LINUX_CPU=1
     fi
 
-    if [ "$LINUX_CPU" = "1" ]; then
-        # shellcheck disable=SC2086
-        if "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --timeout 20 --retries 2 $EXTRA_PIP_ARGS \
-            --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple \
-            -r "$REQ_TXT"; then
-            return 0
-        fi
-    else
-        # shellcheck disable=SC2086
-        if "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --timeout 20 --retries 2 $EXTRA_PIP_ARGS \
-            -r "$REQ_TXT"; then
-            return 0
-        fi
+    TORCH_OK=0
+    if [ -z "$EXTRA_PIP_ARGS" ] && "$VENV_DIR/bin/python" -X utf8 -c 'import torch' >/dev/null 2>&1; then
+        TORCH_OK=1
     fi
 
-    echo "Default PyPI install failed; retrying with Aliyun / Tencent / Tsinghua mirrors..." >&2
-    # shellcheck disable=SC2086
-    if "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --timeout 25 --retries 2 $EXTRA_PIP_ARGS \
-        -r "$REQ_TXT" -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com; then
-        return 0
+    echo "[SA_PROGRESS] 正在测速选择最快镜像源…"
+    if [ "$LINUX_CPU" = "1" ]; then
+        probe_mirrors_to_file "pypi" "$PYPI_LIST" "--no-wheel"
+        if [ "$TORCH_OK" = "0" ]; then
+            probe_mirrors_to_file "pytorch-cpu" "$TORCH_LIST" ""
+        else
+            probe_mirrors_to_file "pytorch-cpu" "$TORCH_LIST" "--no-wheel"
+        fi
+    else
+        if [ "$TORCH_OK" = "0" ]; then
+            probe_mirrors_to_file "pypi" "$PYPI_LIST" ""
+        else
+            probe_mirrors_to_file "pypi" "$PYPI_LIST" "--no-wheel"
+        fi
+        cp "$PYPI_LIST" "$TORCH_LIST"
     fi
-    # shellcheck disable=SC2086
-    if "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --timeout 25 --retries 2 $EXTRA_PIP_ARGS \
-        -r "$REQ_TXT" -i https://mirrors.cloud.tencent.com/pypi/simple/ --trusted-host mirrors.cloud.tencent.com; then
-        return 0
+
+    # Build non-torch requirements list so pip never raises Double-Requirement when installing local torch .whl.
+    "$VENV_DIR/bin/python" -X utf8 -c '
+import re, sys
+src, dst = sys.argv[1], sys.argv[2]
+kept = []
+with open(src, "r", encoding="utf-8") as f:
+    for line in f:
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if re.match(r"^torch($|[\s\[<>=!~;])", s, re.I):
+            continue
+        kept.append(s)
+with open(dst, "w", encoding="utf-8") as out:
+    if kept:
+        out.write("\n".join(kept) + "\n")
+' "$REQ_TXT" "$OTHER_REQ"
+
+    DOWNLOADED_WHEEL=""
+    WHEEL_SRC_IDX=""
+
+    # Pass 1: Pre-download torch wheel with anti-crawl speed limit (200 KB/s for 15s) via fastest probed mirrors.
+    if [ "$TORCH_OK" = "0" ] && command -v curl >/dev/null 2>&1; then
+        while IFS='|' read -r M_NAME M_IDX M_HOST M_LAT M_WURL M_WFILE M_WSHA; do
+            [ -n "${M_WURL:-}" ] && [ "$M_WURL" != "-" ] && [ -n "${M_WFILE:-}" ] && [ "$M_WFILE" != "-" ] && [ -n "${M_WSHA:-}" ] && [ "$M_WSHA" != "-" ] || continue
+            case "$M_WFILE" in
+                */*|*\\*|*..*) continue ;;
+            esac
+            FINAL_WHL="$WHEEL_DIR/$M_WFILE"
+            PART_WHL="${FINAL_WHL}.part"
+            rm -f -- "$PART_WHL" "$FINAL_WHL"
+            echo "[SA_PROGRESS] 使用 ${M_NAME} 下载 PyTorch…"
+            echo "Downloading $M_WFILE via $M_NAME (auto-switches if < 200 KB/s for 15s)..." >&2
+            if curl -fsSL --connect-timeout 10 --speed-limit 204800 --speed-time 15 --max-time 600 -o "$PART_WHL" "$M_WURL" >&2; then
+                VERIFY_OK=0
+                if [ -f "$MIRROR_PROBE" ]; then
+                    if "$VENV_DIR/bin/python" -X utf8 -u "$MIRROR_PROBE" verify "$PART_WHL" --sha256 "$M_WSHA" >/dev/null 2>&1; then
+                        VERIFY_OK=1
+                    fi
+                elif verify_file_sha256 "$PART_WHL" "$M_WSHA"; then
+                    VERIFY_OK=1
+                fi
+                if [ "$VERIFY_OK" = "1" ]; then
+                    mv "$PART_WHL" "$FINAL_WHL"
+                    DOWNLOADED_WHEEL="$FINAL_WHL"
+                    if [ "$LINUX_CPU" = "0" ]; then
+                        WHEEL_SRC_IDX="$M_IDX"
+                    fi
+                    break
+                fi
+                echo "Wheel verification failed from $M_NAME; switching mirror..." >&2
+            else
+                echo "Download from $M_NAME stalled or failed; switching mirror..." >&2
+            fi
+            rm -f -- "$PART_WHL"
+        done < "$TORCH_LIST"
     fi
-    # shellcheck disable=SC2086
-    if "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --timeout 25 --retries 2 $EXTRA_PIP_ARGS \
-        -r "$REQ_TXT" -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn; then
-        return 0
+
+    # Install local verified torch wheel + remaining deps (numpy, etc.) from fastest PyPI mirrors (zero double-download).
+    if [ -n "$DOWNLOADED_WHEEL" ] && [ -f "$DOWNLOADED_WHEEL" ]; then
+        if [ -n "$WHEEL_SRC_IDX" ]; then
+            while IFS='|' read -r M_NAME M_IDX M_HOST M_LAT M_WURL M_WFILE M_WSHA; do
+                [ "$M_IDX" = "$WHEEL_SRC_IDX" ] || continue
+                echo "[SA_PROGRESS] 正在通过 ${M_NAME} 安装 PyTorch / NumPy…"
+                if pip_install_with_index "$EXTRA_PIP_ARGS" "$M_IDX" "$M_HOST" "$DOWNLOADED_WHEEL" "$OTHER_REQ" && venv_has_deps; then
+                    return 0
+                fi
+                break
+            done < "$PYPI_LIST"
+        fi
+        while IFS='|' read -r M_NAME M_IDX M_HOST M_LAT M_WURL M_WFILE M_WSHA; do
+            [ -n "${M_IDX:-}" ] && [ "$M_IDX" != "-" ] || continue
+            [ "$M_IDX" = "$WHEEL_SRC_IDX" ] && continue
+            echo "[SA_PROGRESS] 正在通过 ${M_NAME} 安装 PyTorch / NumPy…"
+            if pip_install_with_index "$EXTRA_PIP_ARGS" "$M_IDX" "$M_HOST" "$DOWNLOADED_WHEEL" "$OTHER_REQ" && venv_has_deps; then
+                return 0
+            fi
+        done < "$PYPI_LIST"
     fi
+
+    # Pass 2: Direct pip fallback (covers already-installed torch, very slow networks < 200 KB/s, or missing curl).
+    if [ "$LINUX_CPU" = "1" ]; then
+        FIRST_PYPI_IDX="https://mirrors.aliyun.com/pypi/simple/"
+        FIRST_PYPI_HOST="mirrors.aliyun.com"
+        while IFS='|' read -r M_NAME M_IDX M_HOST M_LAT M_WURL M_WFILE M_WSHA; do
+            if [ -n "${M_IDX:-}" ] && [ "$M_IDX" != "-" ]; then
+                FIRST_PYPI_IDX="$M_IDX"
+                FIRST_PYPI_HOST="${M_HOST:--}"
+                break
+            fi
+        done < "$PYPI_LIST"
+
+        while IFS='|' read -r M_NAME M_IDX M_HOST M_LAT M_WURL M_WFILE M_WSHA; do
+            [ -n "${M_IDX:-}" ] && [ "$M_IDX" != "-" ] || continue
+            echo "[SA_PROGRESS] 正在通过 ${M_NAME} 安装 PyTorch / NumPy…"
+            # shellcheck disable=SC2086
+            if "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
+                --index-url "$M_IDX" --extra-index-url "$FIRST_PYPI_IDX" \
+                -r "$REQ_TXT" && venv_has_deps; then
+                return 0
+            fi
+        done < "$TORCH_LIST"
+    fi
+
+    while IFS='|' read -r M_NAME M_IDX M_HOST M_LAT M_WURL M_WFILE M_WSHA; do
+        [ -n "${M_IDX:-}" ] && [ "$M_IDX" != "-" ] || continue
+        echo "[SA_PROGRESS] 正在通过 ${M_NAME} 安装 PyTorch / NumPy…"
+        if pip_install_with_index "$EXTRA_PIP_ARGS" "$M_IDX" "$M_HOST" "" "$OTHER_REQ" && venv_has_deps; then
+            return 0
+        fi
+    done < "$PYPI_LIST"
+
     return 1
 }
 
@@ -284,17 +529,24 @@ install_reqs() {
     rm -f -- "$VENV_DIR/.deps_ready"
     unset PIP_REQUIRE_VIRTUALENV PIP_USER PIP_CONFIG_FILE 2>/dev/null || true
 
-    if run_pip_install_with_mirrors "" && venv_has_deps; then
+    WHEEL_DIR="$VENV_DIR/_wheel_cache_$$"
+    rm -rf -- "$WHEEL_DIR"
+    mkdir -p "$WHEEL_DIR"
+
+    if run_pip_install_with_mirrors "" "$WHEEL_DIR" && venv_has_deps; then
+        rm -rf -- "$WHEEL_DIR"
         date -u '+%Y-%m-%dT%H:%M:%SZ' > "$VENV_DIR/.deps_ready" 2>/dev/null || true
         return 0
     fi
 
     echo "Dependency verification failed; retrying with --force-reinstall --no-cache-dir..." >&2
-    if run_pip_install_with_mirrors "--force-reinstall --no-cache-dir" && venv_has_deps; then
+    if run_pip_install_with_mirrors "--force-reinstall --no-cache-dir" "$WHEEL_DIR" && venv_has_deps; then
+        rm -rf -- "$WHEEL_DIR"
         date -u '+%Y-%m-%dT%H:%M:%SZ' > "$VENV_DIR/.deps_ready" 2>/dev/null || true
         return 0
     fi
 
+    rm -rf -- "$WHEEL_DIR"
     return 1
 }
 
@@ -388,6 +640,17 @@ set -- "$RUN_PYTHON" -X utf8 -u -B "$SERVER_PY" \
     --port "$PORT" \
     --device "$DEVICE" \
     --rules-mode "$RULES_MODE"
+
+if [ -n "$EXTRA_MODELS_DIRS" ]; then
+    OLD_IFS="$IFS"
+    IFS=':'
+    for emd in $EXTRA_MODELS_DIRS; do
+        if [ -n "$emd" ]; then
+            set -- "$@" --extra-models-dir "$emd"
+        fi
+    done
+    IFS="$OLD_IFS"
+fi
 
 if [ -n "$CKPT" ]; then
     set -- "$@" --ckpt "$CKPT"

@@ -1,0 +1,15 @@
+{
+  "title": "Modelib.SpireNet — 全 6 角色 SpireNet AI 模型与适配插件 (Modelib 0.10+)",
+  "description": "",
+  "visibility": "public",
+  "tags": [
+    "Quality of Life",
+    "UI"
+  ],
+  "dependencies": [
+    3848138220,
+    3848197697
+  ],
+  "contentDescriptors": [],
+  "changeNote": "v1.6.2: Initial release of standalone Modelib.SpireNet adapter plugin & 6-role Play/Advise model package for Modelib >= 0.10.0 (STS2 v0.114.0). Includes Calc4 fair-play ObsEncoder (588/588 frames byte-for-byte verified), bare .pt multi-dir auto-switching, SpireAdvisor environment/models sharing, character-mismatch play pause, and full TLS/SHA-256 bootstrap verification."
+}

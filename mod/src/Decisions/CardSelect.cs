@@ -12,7 +12,7 @@ using SpireHost.Obs.Encoding;
 
 namespace SpireAdvisor.Decisions;
 
-// CARD_SELECT for the real client. Ported from the host (alt/calc/host/src/SpireHost.Driver.Combat):
+// CARD_SELECT for the real client. Ported from SpireHost.Driver.Combat:
 //   CandidateList.Rebuild     = RemoteSelection.cs RemoteCandidates.Rebuild (the list the entry point hands its screen)
 //   SelectionRules.Compute    = CardSelection.cs SelectionRules.Compute
 //   Classes.Build             = CardSelection.cs CanonicalCandidates.Build / BuildWithProvider (provider = the obs encoder)

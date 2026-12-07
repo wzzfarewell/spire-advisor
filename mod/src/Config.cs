@@ -16,6 +16,7 @@ public sealed class Config
     [JsonPropertyName("server_port")] public int ServerPort { get; set; } = 47800;
     [JsonPropertyName("auto_manage_server")] public bool AutoManageServer { get; set; } = true;
     [JsonPropertyName("models_dir")] public string ModelsDir { get; set; } = "";
+    [JsonPropertyName("selected_model")] public string SelectedModel { get; set; } = "auto";
     [JsonPropertyName("server_device")] public string ServerDevice { get; set; } = "auto";
     [JsonPropertyName("server_python")] public string ServerPython { get; set; } = "";
     [JsonPropertyName("language")] public string Language { get; set; } = "auto";
@@ -63,6 +64,7 @@ public sealed class Config
     [JsonPropertyName("hud_y")] public float HudY { get; set; } = 132;
     [JsonPropertyName("start_visible")] public bool StartVisible { get; set; } = true;
     [JsonPropertyName("start_detailed")] public bool StartDetailed { get; set; } = false;
+    [JsonPropertyName("show_topbar_winrate")] public bool ShowTopbarWinrate { get; set; } = true;
 
     private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { WriteIndented = true };
 
@@ -70,6 +72,7 @@ public sealed class Config
     {
         ServerHost = string.IsNullOrWhiteSpace(ServerHost) ? "127.0.0.1" : ServerHost.Trim();
         ServerPort = ServerPort is >= 1 and <= 65535 ? ServerPort : 47800;
+        SelectedModel = string.IsNullOrWhiteSpace(SelectedModel) ? "auto" : SelectedModel.Trim();
         HudScale = float.IsFinite(HudScale) ? Math.Clamp(HudScale, 0.65f, 1.8f) : 1.0f;
         TopN = Math.Clamp(TopN, 1, 16);
         HighlightTopK = Math.Clamp(HighlightTopK, 0, 16);
@@ -92,9 +95,11 @@ public sealed class Config
     public void ResetSettingsToDefaults()
     {
         Config d = new Config();
+        SelectedModel = d.SelectedModel;
         ScanIntervalMs = d.ScanIntervalMs;
         HighlightEnabled = d.HighlightEnabled;
         AssistClickEnabled = d.AssistClickEnabled;
+        ShowTopbarWinrate = d.ShowTopbarWinrate;
         AutoplayAutoRestart = d.AutoplayAutoRestart;
         AutoplayCharacter = d.AutoplayCharacter;
         AutoplayAscension = d.AutoplayAscension;

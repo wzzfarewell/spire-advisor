@@ -45,6 +45,8 @@ public sealed class AdvisorClient : IDisposable
     private JsonObject? _reply;
     private long _replySerial;
     private int _replyEpisode;
+    private readonly Queue<Request> _controlQueue = new Queue<Request>();
+    private readonly Queue<(long Serial, JsonObject Reply)> _controlReplies = new Queue<(long, JsonObject)>();
     private volatile JsonObject? _hello;
     private int _connectGeneration;
     private volatile bool _stop;
@@ -132,6 +134,20 @@ public sealed class AdvisorClient : IDisposable
         WakeReconnect();
     }
 
+    /// <summary>Queues a control request (list_models / select_model) that is never superseded by inference frames.</summary>
+    public void PostControl(Request r)
+    {
+        if (_stop) return;
+        lock (_lock)
+        {
+            if (_controlQueue.Count < 16)
+            {
+                _controlQueue.Enqueue(r);
+            }
+        }
+        try { _wake.Set(); } catch (ObjectDisposedException) { }
+    }
+
     /// <summary>Signals the client to exit reconnect backoff early and attempt reconnecting immediately.</summary>
     public void WakeReconnect()
     {
@@ -149,6 +165,22 @@ public sealed class AdvisorClient : IDisposable
             episode = _replyEpisode;
             _reply = null;
             return r;
+        }
+    }
+
+    /// <summary>Dequeues the next control reply (list_models / select_model), or null when empty.</summary>
+    public JsonObject? TakeControlReply(out long serial)
+    {
+        lock (_lock)
+        {
+            if (_controlReplies.Count == 0)
+            {
+                serial = 0;
+                return null;
+            }
+            var item = _controlReplies.Dequeue();
+            serial = item.Serial;
+            return item.Reply;
         }
     }
 
@@ -177,7 +209,7 @@ public sealed class AdvisorClient : IDisposable
                     tcp.ConnectAsync(_host.Trim(), _port, connectCts.Token).AsTask().GetAwaiter().GetResult();
 
                     using NetworkStream s = tcp.GetStream();
-                    s.ReadTimeout = 30000;
+                    s.ReadTimeout = 90000;
                     s.WriteTimeout = 10000;
 
                     JsonObject helloReq = new JsonObject
@@ -189,6 +221,19 @@ public sealed class AdvisorClient : IDisposable
                     bool multiplayerHistory = hello["multiplayer_history"] is JsonValue capability
                         && capability.TryGetValue<bool>(out bool supported) && supported;
 
+                    // Re-sync solo inference and model controls from Hello. A pending multiplayer
+                    // frame can still be the source of a local action and must survive reconnect.
+                    lock (_lock)
+                    {
+                        if (_pending?.RequiresMultiplayerHistory != true)
+                        {
+                            _pending = null;
+                        }
+                        _reply = null;
+                        _controlQueue.Clear();
+                        _controlReplies.Clear();
+                    }
+
                     // Publish Hello and Connected BEFORE incrementing ConnectGeneration (full memory barrier)
                     // so main-thread observers never see a new generation while Connected is still false.
                     Hello = hello;
@@ -199,6 +244,7 @@ public sealed class AdvisorClient : IDisposable
                     while (!_stop)
                     {
                         Request? r;
+                        bool isControl = false;
                         lock (_lock)
                         {
                             if (!ReferenceEquals(_activeTcp, tcp))
@@ -214,6 +260,11 @@ public sealed class AdvisorClient : IDisposable
                             {
                                 r = retryOrdered = _orderedRequests.Dequeue();
                             }
+                            else if (r == null && _controlQueue.Count != 0)
+                            {
+                                r = _controlQueue.Dequeue();
+                                isControl = true;
+                            }
                             else if (r == null && _pending != null)
                             {
                                 r = _pending;
@@ -225,7 +276,7 @@ public sealed class AdvisorClient : IDisposable
                                     retryOrdered = r;
                                 }
                             }
-                            _inFlightEpisode = r?.Episode ?? -1;
+                            _inFlightEpisode = isControl ? -1 : r?.Episode ?? -1;
                         }
                         if (r == null)
                         {
@@ -243,7 +294,11 @@ public sealed class AdvisorClient : IDisposable
                         lock (_lock)
                         {
                             _inFlightEpisode = -1;
-                            if (ReferenceEquals(_activeTcp, tcp) && r.Episode > _finishedEpisode)
+                            if (isControl)
+                            {
+                                _controlReplies.Enqueue((r.Serial, reply));
+                            }
+                            else if (ReferenceEquals(_activeTcp, tcp) && r.Episode > _finishedEpisode)
                             {
                                 _reply = reply;
                                 _replySerial = r.Serial;

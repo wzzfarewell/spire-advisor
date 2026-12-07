@@ -11,6 +11,8 @@ using MegaCrit.Sts2.Core.Nodes.Events.Custom;
 using MegaCrit.Sts2.Core.Nodes.Ftue;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
+using MegaCrit.Sts2.Core.Nodes.Screens;
+using MegaCrit.Sts2.Core.Nodes.Screens.Capstones;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Nodes.Screens.GameOverScreen;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
@@ -85,6 +87,7 @@ public sealed class AutoPlay
 
     private double _gameOverSeenMs = -1;
     private double _menuSeenMs = -1;
+    private double _simpleCardsViewSeenMs = -1;
     private int _menuFailCount;
     private double _menuBackoffUntilMs;
     private bool _restarting;
@@ -142,6 +145,7 @@ public sealed class AutoPlay
         _plannedLabel = "";
         _gameOverSeenMs = -1;
         _menuSeenMs = -1;
+        _simpleCardsViewSeenMs = -1;
         _menuFailCount = 0;
         _menuBackoffUntilMs = 0;
         _handledGameOverRun = null;
@@ -194,6 +198,7 @@ public sealed class AutoPlay
         {
             _pendingSig = 0;
             _menuSeenMs = -1;
+            _simpleCardsViewSeenMs = -1;
             return;
         }
         if (HoverClearMs > 0)
@@ -317,6 +322,40 @@ public sealed class AutoPlay
                 _lastAttemptCountedFailure = false;
             }
         }
+
+        // Auto-dismiss read-only card summary capstones (e.g. Pandora's Box NSimpleCardsViewScreen)
+        // after a watchable showcase delay so players see the transformed cards without stalling Auto-Play.
+        // Never touches player-opened Pause / Deck / Settings capstones.
+        if (NCapstoneContainer.Instance?.CurrentCapstoneScreen is NSimpleCardsViewScreen cardsView
+            && GodotObject.IsInstanceValid(cardsView))
+        {
+            _pendingSig = 0;
+            if (NModalContainer.Instance?.OpenModal != null)
+            {
+                _simpleCardsViewSeenMs = -1;
+                return;
+            }
+            if (_simpleCardsViewSeenMs < 0)
+            {
+                _simpleCardsViewSeenMs = nowMs;
+                Log.Info("autoplay: detected NSimpleCardsViewScreen (e.g. Pandora's Box preview); will auto-confirm after showcase delay");
+            }
+            int viewDelayMs = Math.Clamp(Math.Max(MacroMs, 1500), 1000, 4500);
+            if (nowMs - _simpleCardsViewSeenMs >= viewDelayMs)
+            {
+                NButton? confirmBtn = cardsView.GetNodeOrNull<NButton>("ConfirmButton");
+                if (confirmBtn != null && GodotObject.IsInstanceValid(confirmBtn) && confirmBtn.Visible && confirmBtn.IsEnabled)
+                {
+                    Log.Info("autoplay: auto-confirming NSimpleCardsViewScreen");
+                    confirmBtn.ForceClick();
+                    Assist.DismissStuckHoverTips(releaseFocus: true);
+                    loop.RequestImmediateScan();
+                    _simpleCardsViewSeenMs = nowMs + 1000;
+                }
+            }
+            return;
+        }
+        _simpleCardsViewSeenMs = -1;
 
         // Never double-fire on a stale LastScan before Scanner has run a fresh Step().
         if (loop.ScanGeneration == _lastExecScanGen)

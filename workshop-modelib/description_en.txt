@@ -1,0 +1,22 @@
+[h1]Modelib.SpireNet — SpireNet 6-Role Adapter & AI Model Plugin for Modelib[/h1]
+
+[b]Modelib.SpireNet[/b] is the official standalone [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3848138220]Modelib[/url] (v0.10.0+) plugin mod for the open-source reinforcement-learning agent [url=https://github.com/YuuLuo/spirenet]SpireNet[/url]. Weight-free (no bundled `.pt` checkpoints), using Modelib 0.10.0's cross-Mod [code]modelib_adapter[/code] plugin discovery:
+[list]
+[*][b]Native Fair-Play SpireNet Observation Adapter[/b] ([code]adapter/SpireNetAdapter.dll[/code]): Built from the exact STS2 v0.114.0 Calc4 encoder (`PublicInputsV2 + Calc3 + Calc4`), byte-for-byte parity verified across all 6 characters, compatible with Modelib competition-mode `MODELIB_ADAPTER_SHA256` whitelisting.
+[*][b]All 6 Characters (Play + Advise) with Bare `.pt` Auto-Switch[/b]: Supports Ironclad, Silent, Defect, Regent, Necrobinder, and Fool directly from bare `.pt` weights downloaded from SpireNet Releases (no `.modelpack` required), with automatic cross-character hot-switching and exact `reset_flags` re-negotiation (`795 / 6939 / 15131 / 16775963 / 33553179`).
+[*][b]Zero-Duplication Sharing with SpireAdvisor[/b]: Automatically reuses checkpoints from [code]%LOCALAPPDATA%\SpireAdvisor\models\[/code] and existing Python/PyTorch environments in [code]~/.spireadvisor[/code] when [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3845124339]SpireAdvisor[/url] is installed.
+[/list]
+
+[h2]Quick Start[/h2]
+[olist]
+[*]Subscribe to and enable [b]Modelib (>= 0.10.0, ID: 3848138220)[/b], [b]Modelib Autoplay (ID: 3848197697)[/b], and [b]Modelib.SpireNet[/b].
+[*]Download any character's `.pt` weights from [url=https://github.com/YuuLuo/spirenet/releases]SpireNet GitHub Releases[/url] into [code]%APPDATA%\Modelib\spirenet_models\[/code] (recommended) or [code]%LOCALAPPDATA%\SpireAdvisor\models\[/code].
+[*]In-game, press [b]F9[/b] to select [b]SpireNet (6-Role Auto)[/b] for Play and/or Advise, and press [b]F8[/b] to toggle AI takeover.
+[/olist]
+
+[h2]Fair Play & Safety[/h2]
+[list]
+[*]100% public player view only (`HIDDEN` bit 10 refused; shared per-run draw knowledge with fail-closed hook rollback; zero game-state mutation during encoding).
+[*]Play mode automatically pauses and releases control on character/model mismatch so a wrong-character checkpoint never plays your run.
+[*]Full TLS verification and mandatory SHA-256 verification on first-run PyTorch wheel downloads.
+[/list]

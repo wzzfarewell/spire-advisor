@@ -1,4 +1,4 @@
-# Slay the Spire 2 (v0.114.0) Steam Workshop Upload Guide — SpireAdvisor v1.6.0
+# Slay the Spire 2 (v0.114.0) Steam Workshop Upload Guide — SpireAdvisor v1.7.0
 
 This guide documents the **ground-truth mod loading & Steam Workshop specifications** verified directly against `sts2.dll` (`v0.114.0`) alongside Mega Crit's official **`sts2-mod-uploader`** (`ModUploader.exe`) workflow.
 
@@ -22,7 +22,7 @@ Uploading to Steam Workshop is performed externally using Mega Crit's official C
   "name": "SpireAdvisor — AI Advisor & Auto-Play",
   "author": "YuuLuo",
   "description": "Real-time AI decision advisor & watchable auto-play for Slay the Spire 2 (v0.114.0)...",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "has_pck": false,
   "has_dll": true,
   "dependencies": [],
@@ -69,7 +69,7 @@ workshop/upload/
 ├── mod_id.txt             # Auto-created by ModUploader.exe after first upload (tracks PublishedFileId)
 └── content/               # Exact payload downloaded to steamapps/workshop/content/2868840/<id>/ (~4.5 MB)
     ├── SpireAdvisor.dll   # Managed .NET 9 assembly (Windows + macOS)
-    ├── SpireAdvisor.json  # ModManifest (id = "SpireAdvisor", version = "1.6.0", min_game_version = "0.114.0")
+    ├── SpireAdvisor.json  # ModManifest (id = "SpireAdvisor", version = "1.7.0", min_game_version = "0.114.0")
     ├── server/            # Clean Python inference sidecar (zero __pycache__/*.pyc/*.log!)
     │   ├── advisor_server.py
     │   ├── infer.py
@@ -78,7 +78,7 @@ workshop/upload/
     │   ├── requirements.txt
     │   ├── start_server.ps1
     │   ├── start_server.sh
-    │   └── spire/         # SpireNet + PublicInputsV2 + FoolMech + StructuredObs + mech modules
+    │   └── spire/         # Pure-Python SpireNet + Wave3Ult (Calc5/Calc6/MacroObs/CombatTacticalV2/PileForecast/CrystalMechV2/OrbControlV1) + legacy modules
     └── vocab/
         ├── vocab.json
         ├── catalog.json
@@ -109,7 +109,7 @@ workshop/upload/
 
 ---
 
-## 4. Step-by-Step Upload Checklist (v1.6.0)
+## 4. Step-by-Step Upload Checklist (v1.7.0)
 
 1. **Build & stage the Workshop workspace**:
    ```powershell
@@ -120,7 +120,7 @@ workshop/upload/
    powershell -ExecutionPolicy Bypass -File scripts\package_workshop.ps1 -DescriptionLang en
    ```
 2. **Verify `workshop\upload\` contents**:
-   - Confirm `content\SpireAdvisor.dll`, `content\SpireAdvisor.json` (`version = "1.6.0"`), `content\server\spire\{structured_obs,public_inputs_v2,pubv2_rms,fool_mech}.py`, `content\vocab\*`, and `content\vocab\v01131\*` are present.
+   - Confirm `content\SpireAdvisor.dll`, `content\SpireAdvisor.json` (`version = "1.7.0"`), `content\server\spire\{structured_obs,public_inputs_v2,pubv2_rms,fool_mech,crystal_mech_v2,combat_tactical_v2,pile_forecast_v1,macro_obs_v1,calc5_inputs,calc6_inputs,orb_control_v1}.py`, `content\vocab\*`, and `content\vocab\v01131\*` are present.
    - Confirm zero `__pycache__`, `*.pyc`, `*.log`, or `SpireAdvisor.config.json` files exist inside `content\`.
    - Confirm `image.png` and `previews\01_showcase.png` are `< 1,048,576` bytes.
    - Review `workshop.json` (`title`, `description` < 8000 UTF-8 bytes, `tags`, `visibility`, `changeNote`).

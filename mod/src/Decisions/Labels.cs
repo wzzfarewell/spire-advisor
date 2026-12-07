@@ -351,4 +351,39 @@ public static class Labels
         }
         return sb.ToString().Trim();
     }
+
+    public static string NormalizeCharacterId(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "";
+        }
+        string up = raw.Trim().ToUpperInvariant();
+        return up switch
+        {
+            "IRONCLAD" or "THE_IRONCLAD" or "WARRIOR" => "IRONCLAD",
+            "SILENT" or "THE_SILENT" => "SILENT",
+            "DEFECT" or "THE_DEFECT" or "ROBOT" => "DEFECT",
+            "FOOL" or "THE_FOOL" => "FOOL",
+            "REGENT" or "THE_REGENT" => "REGENT",
+            "NECROBINDER" or "THE_NECROBINDER" or "NECRO" => "NECROBINDER",
+            _ => up,
+        };
+    }
+
+    public static string CharacterName(string? canonicalId)
+    {
+        string id = NormalizeCharacterId(canonicalId);
+        return id switch
+        {
+            "IRONCLAD" => T("铁甲战士", "Ironclad"),
+            "SILENT" => T("静默猎手", "Silent"),
+            "DEFECT" => T("故障机器人", "Defect"),
+            "FOOL" => T("愚者", "Fool"),
+            "REGENT" => T("储君", "Regent"),
+            "NECROBINDER" => T("亡灵契约师", "Necrobinder"),
+            "" => T("未知角色", "Unknown"),
+            _ => id,
+        };
+    }
 }

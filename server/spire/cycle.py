@@ -595,10 +595,10 @@ class CycleBan:
             return self.status
 
         self.key = key = state_key(sample)
-        # Multi-card-reward peek-reopen: first time observing a distinct CARD_REWARD screen after already
-        # seeing another pack is genuine epistemic progress (allowing Look A -> Skip -> Look B -> Skip ->
-        # return to A), while skipping B still bans B immediately and skipping A again with no newly seen
-        # pack re-bans A so exact loops stay strictly bounded.
+        # Multi-card-reward peek-reopen (agy-1129-second-sweep Item 2): first time observing a distinct
+        # CARD_REWARD screen after already seeing another pack is genuine epistemic progress (allowing
+        # Look A -> Skip -> Look B -> Skip -> return to A), while skipping B still bans B immediately
+        # and skipping A again with no newly seen pack re-bans A so exact loops stay strictly bounded.
         if g[G.KIND] == Kind.CARD_REWARD and not _env_disabled("SPIRE_DISABLE_CYCLEBAN_REOPEN_FIX"):
             if self.path:
                 self._card_reward_openers.add(self.path[-1])
@@ -733,7 +733,7 @@ class CycleBan:
             and int(g[G.SEL_COUNT]) < int(g[G.SEL_MAX])
         ):
             is_beneficial = False
-            if len(g) > 60 and int(g[60]) in self._beneficial_enchants:
+            if len(g) > int(G.SEL_ENCHANT_ID) and int(g[G.SEL_ENCHANT_ID]) in self._beneficial_enchants:
                 is_beneficial = True
             else:
                 cards = frame.table(Table.CARDS)

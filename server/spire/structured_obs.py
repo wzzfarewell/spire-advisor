@@ -536,3 +536,30 @@ def pad_sr_role_emb_optimizer(
             new_entry[k] = t
         out_state[pid] = new_entry
     return {"state": out_state, "param_groups": [dict(g) for g in saved["param_groups"]]}
+
+
+def zero_init_calc4_sr_roles_state_dict(state: Mapping[str, Tensor]) -> dict[str, Tensor]:
+    """Optional zero-init utility for ``sr_role_emb.weight[6:8]`` (Calc4 ``EventLoseRelic``/``EventGainRelic``).
+
+    Returns a cloned ``state_dict`` with rows ``[6:8]`` of ``structured_obs.sr_role_emb.weight``
+    zeroed while keeping rows ``[0:6]`` and every other tensor bit-for-bit identical. Never called
+    during ``16775963`` forward; intended as an opt-in helper when activating Calc4 (``33553179``).
+    """
+    out = {k: v.detach().clone() for k, v in state.items()}
+    w = out.get(SR_ROLE_EMB_KEY)
+    if w is not None and w.ndim == 2 and w.shape[0] > 6:
+        w[6:min(8, w.shape[0])].zero_()
+    return out
+
+
+@torch.no_grad()
+def zero_init_calc4_sr_roles(module: nn.Module) -> bool:
+    """In-place companion to :func:`zero_init_calc4_sr_roles_state_dict` on a ``SpireNet`` or ``StructuredObsModule``."""
+    so = module if isinstance(module, StructuredObsModule) else getattr(module, "structured_obs", None)
+    if not isinstance(so, StructuredObsModule):
+        return False
+    w = so.sr_role_emb.weight
+    if w.ndim == 2 and w.shape[0] > 6:
+        w[6:min(8, w.shape[0])].zero_()
+        return True
+    return False

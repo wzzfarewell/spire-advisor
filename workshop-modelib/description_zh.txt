@@ -1,0 +1,35 @@
+[h1]Modelib.SpireNet — 《杀戮尖塔2》SpireNet 全 6 角色 Modelib 适配与 AI 模型插件[/h1]
+
+[b]Modelib.SpireNet[/b] 是开源强化学习模型 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 的官方 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3848138220]Modelib[/url]（v0.10.0+）独立适配 Mod。本 Mod [b]不包含 `.pt` 权重文件[/b]，通过 Modelib 0.10.0 新增的跨 Mod [code]modelib_adapter[/code] 插件机制，一站式提供：
+[list]
+[*][b]原生 SpireNet 公平观测适配器[/b]（[code]adapter/SpireNetAdapter.dll[/code]）：复用与训练宿主一致的 STS2 v0.114.0 Calc4 公平编码器（PublicInputsV2 + Calc3 + Calc4），全 6 角色与训练宿主逐字节对齐，支持比赛模式 SHA-256 白名单校验。
+[*][b]全 6 角色 Play（代打）+ Advise（建议）自动热切模型[/b]：原生支持铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者，直接读取官方裸 [code].pt[/code] 权重（[b]无需打 `.modelpack`[/b]），跨角色自动切换权重并自动重协商观测协议开关（`795 / 6939 / 15131 / 16775963 / 33553179`）。
+[*][b]自动共享 SpireAdvisor 权重与运行环境[/b]：如果本机已安装 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3845124339]SpireAdvisor[/url]，本 Mod 会自动复用 [code]%LOCALAPPDATA%\SpireAdvisor\models\[/code] 中的权重与 [code]~/.spireadvisor[/code] Python/PyTorch 环境，[b]零重复下载[/b]！
+[/list]
+
+[h2]🚀 三步快速上手[/h2]
+[olist]
+[*][b]订阅并启用前置 Mod[/b]：在 Steam 创意工坊一并订阅必需物品 [b]Modelib（>= 0.10.0，ID: 3848138220）[/b]、[b]Modelib Autoplay（ID: 3848197697）[/b] 和本 Mod（[b]Modelib.SpireNet[/b]），在游戏「设置 → Mods」中全部勾选启用。
+[*][b]下载裸 `.pt` 模型权重[/b]：前往 [url=https://github.com/YuuLuo/spirenet/releases]SpireNet GitHub Releases[/url] 下载任意角色的 [code].pt[/code] 权重文件，放到以下任一目录（多目录自动合并扫描，放几个角色就能自动切换几个角色）：
+[list]
+[*][code]%APPDATA%\Modelib\spirenet_models\[/code]（Windows 推荐，创意工坊更新不会清空）
+[*][code]%LOCALAPPDATA%\SpireAdvisor\models\[/code]（与 SpireAdvisor 自动共享）
+[*]Mod 目录下 [code]models\[/code]
+[/list]
+[*][b]进游戏开打[/b]：按 [b]F9[/b] 打开 Modelib 控制面板，选择 [b]SpireNet (6-Role Auto)[/b] 作为 Play（代打）或 Advise（建议）模型，按 [b]F8[/b] 随时接管或交还控制权！
+[/olist]
+
+[h2]🛡️ 公平性与防呆保障[/h2]
+[list]
+[*][b]100% 玩家同等视野[/b]：只读取玩家屏幕可见的公开状态，严格拒绝 [code]HIDDEN[/code]（bit 10）；抽牌堆公开已知牌位按对局共享，钩子装不全自动回滚并屏蔽该输入；编码过程零游戏对象写入。
+[*][b]缺权重 / 错角色安全保护[/b]：若当前角色未放入对应 [code].pt[/code] 权重，代打循环会自动暂停并释放控制权，绝不用错角色模型硬打。
+[*][b]首次环境配置安全加固[/b]：若本机尚未安装 PyTorch，启动脚本自动多镜像并发测速（国内多源自动选择 + 低速自动切源），全程开启 TLS 校验与 SHA-256 校验（无 [code]--trusted-host[/code]）。
+[/list]
+
+[h2]🔗 相关链接[/h2]
+[list]
+[*]SpireNet 模型权重与开源训练代码：[url=https://github.com/YuuLuo/spirenet]https://github.com/YuuLuo/spirenet[/url]
+[*]SpireAdvisor（独立 HUD 顾问 Mod）与本插件源码：[url=https://github.com/YuuLuo/spire-advisor]https://github.com/YuuLuo/spire-advisor[/url]
+[*]Modelib 底座项目：[url=https://github.com/iRyougi/Modelib]https://github.com/iRyougi/Modelib[/url]
+[*]玩家交流 / 反馈 QQ 群：[b]1105162801[/b]
+[/list]

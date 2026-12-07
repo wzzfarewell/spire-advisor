@@ -396,28 +396,28 @@ class CrystalMechModule(nn.Module):
             # ---- 7. Per-action features (B*A, 10) for Verb.CRYSTAL_CLICK on Kind.CRYSTAL ----
             # Map each padded token 0..BT-1 -> (is_active_cell, cy, cx); row BT is strictly (0, 0, 0)
             tok_cell_dst = torch.where(cell_active, dest, BT + 1 + sink_off_m)
-            cell_active_l = cell_active.long()
+            cell_active_i32 = cell_active.to(torch.int32)
             tok_cell_vals = torch.stack(
-                [cell_active_l, cy_safe * cell_active_l, cx_safe * cell_active_l],
+                [cell_active_i32, cy_safe.to(torch.int32) * cell_active_i32, cx_safe.to(torch.int32) * cell_active_i32],
                 dim=1,
             )
-            tok_cell_info = torch.zeros((BT + 1 + sink, 3), device=dev, dtype=torch.long).index_add(
+            tok_cell_info = torch.zeros((BT + 1 + sink, 3), device=dev, dtype=torch.int32).index_add(
                 0, tok_cell_dst, tok_cell_vals
-            )[: BT + 1]
+            )[: BT + 1].long()
 
             # Scatter unpadded action rows -> padded action layout 0..BA-1: (verb, aux, src_tok)
             is_act = (types == int(Ent.ACTION)) & (dest >= a0) & (dest < N)
-            is_act_l = is_act.long()
+            is_act_i32 = is_act.to(torch.int32)
             pa_dst = torch.where(is_act, dest - a0, BA + sink_off_m)
             pa_vals = torch.stack(
                 [
-                    raw[:, self._a_verb].long() * is_act_l,
-                    raw[:, self._a_aux].long() * is_act_l,
-                    rel[:, 0].long() * is_act_l,
+                    raw[:, self._a_verb].to(torch.int32) * is_act_i32,
+                    raw[:, self._a_aux].to(torch.int32) * is_act_i32,
+                    rel[:, 0].to(torch.int32) * is_act_i32,
                 ],
                 dim=1,
             )
-            pa_info = torch.zeros((BA + sink, 3), device=dev, dtype=torch.long).index_add(0, pa_dst, pa_vals)[:BA]
+            pa_info = torch.zeros((BA + sink, 3), device=dev, dtype=torch.int32).index_add(0, pa_dst, pa_vals)[:BA].long()
             pa_verb = pa_info[:, 0]
             pa_aux = pa_info[:, 1]
             pa_src = pa_info[:, 2]
@@ -438,12 +438,13 @@ class CrystalMechModule(nn.Module):
                 # Fallback when constructed with catalog=None and vocab=None: Big > Small in every vocab
                 sink_ba_off = torch.arange(BA, device=dev, dtype=torch.long) & (sink - 1)
                 cc_b_dst = torch.where(is_cclick, b_pa, B + sink_ba_off)
-                aux_min = torch.full((B + sink,), 1 << 20, device=dev, dtype=torch.long).scatter_reduce(
-                    0, cc_b_dst, torch.where(is_cclick, pa_aux, 1 << 20), reduce="amin", include_self=True
-                )[:B]
-                aux_max = torch.full((B + sink,), -1, device=dev, dtype=torch.long).scatter_reduce(
-                    0, cc_b_dst, torch.where(is_cclick, pa_aux, -1), reduce="amax", include_self=True
-                )[:B]
+                pa_aux_i32 = pa_aux.to(torch.int32)
+                aux_min = torch.full((B + sink,), 1 << 20, device=dev, dtype=torch.int32).scatter_reduce(
+                    0, cc_b_dst, torch.where(is_cclick, pa_aux_i32, 1 << 20), reduce="amin", include_self=True
+                )[:B].long()
+                aux_max = torch.full((B + sink,), -1, device=dev, dtype=torch.int32).scatter_reduce(
+                    0, cc_b_dst, torch.where(is_cclick, pa_aux_i32, -1), reduce="amax", include_self=True
+                )[:B].long()
                 has_both_tools = aux_max[b_pa] > aux_min[b_pa]
                 is_big = torch.where(has_both_tools, pa_aux == aux_max[b_pa], pa_aux >= 3)
 
@@ -497,6 +498,19 @@ class CrystalMechModule(nn.Module):
 
             return cell_feat, act_feat, g_feat
 
+    def project_features(
+        self,
+        cell_feat: Tensor,
+        act_feat: Tensor,
+        g_feat: Tensor,
+        out_dtype: torch.dtype,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """Differentiable projection of pre-extracted CrystalMech features into ``out_dtype``."""
+        cell_delta = F.linear(cell_feat.to(out_dtype), self.cell_in.weight.to(out_dtype))
+        act_delta = F.linear(act_feat.to(out_dtype), self.act_in.weight.to(out_dtype))
+        g_post_delta = F.linear(g_feat.to(out_dtype), self.global_post.weight.to(out_dtype))
+        return cell_delta, act_delta, g_post_delta
+
     def forward(
         self,
         types: Tensor,
@@ -512,7 +526,4 @@ class CrystalMechModule(nn.Module):
     ) -> tuple[Tensor, Tensor, Tensor]:
         """Return ``(cell_delta (M, d), act_delta (B*A, d), g_post_delta (B, d))`` in ``out_dtype``."""
         cell_feat, act_feat, g_feat = self.extract_features(types, raw, rel, dest, B, T, A, a0, N)
-        cell_delta = F.linear(cell_feat.to(out_dtype), self.cell_in.weight.to(out_dtype))
-        act_delta = F.linear(act_feat.to(out_dtype), self.act_in.weight.to(out_dtype))
-        g_post_delta = F.linear(g_feat.to(out_dtype), self.global_post.weight.to(out_dtype))
-        return cell_delta, act_delta, g_post_delta
+        return self.project_features(cell_feat, act_feat, g_feat, out_dtype)

@@ -152,3 +152,12 @@ class AdvisorClient:
         if rules_mode is not None:
             hdr["rules_mode"] = rules_mode
         return self.call(hdr)
+
+    def list_models(self, *, refresh: bool = False) -> dict[str, Any]:
+        return self.call({"op": "list_models", "refresh": bool(refresh)})
+
+    def select_model(self, model: str, *, character: str | None = None) -> dict[str, Any]:
+        hdr: dict[str, Any] = {"op": "select_model", "model": model}
+        if character is not None:
+            hdr["character"] = character
+        return self.call(hdr)

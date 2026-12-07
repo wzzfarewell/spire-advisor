@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.6.0: Full 6-role A10 19M EMA support (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) with PublicInputsV2, Calc3 (16775963) & Calc4 (33553179) encoder parity, CrystalMech, ClassDeckMech, FoolMech, Regent random_ban_input, --rules-mode ckpt, UXGuard v6 Table 26 pre-inference & Batch 0/1/2 rules, and 100% backward compatibility with SpireNet v2.0/v1.1 weights."
+    [string]$ChangeNote = "v1.7.4: Add native-styled real-time win-rate indicator to the left of the run timer in the top bar (toggleable in F11 Settings via show_topbar_winrate, ON by default, works even when F8 hides the main HUD)."
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,6 +61,7 @@ $requiredDistFiles = @(
     'vocab\v01131\removal-ratings.json',
     'server\advisor_server.py',
     'server\infer.py',
+    'server\mirror_probe.py',
     'server\protocol.py',
     'server\ux_guard.py',
     'server\requirements.txt',
@@ -71,7 +72,24 @@ $requiredDistFiles = @(
     'server\spire\pubv2_rms.py',
     'server\spire\fool_mech.py',
     'server\spire\crystal_mech.py',
-    'server\spire\class_deck_mech.py'
+    'server\spire\crystal_mech_v2.py',
+    'server\spire\class_deck_mech.py',
+    'server\spire\combat_tactical_v2.py',
+    'server\spire\pile_forecast_v1.py',
+    'server\spire\macro_obs_v1.py',
+    'server\spire\calc5_inputs.py',
+    'server\spire\calc6_inputs.py',
+    'server\spire\orb_control_v1.py',
+    'server\spire\fool_control_v1.py',
+    'server\spire\defect_detail_v1.py',
+    'server\spire\ironclad_control_v1.py',
+    'server\spire\ironclad_control_v2.py',
+    'server\spire\silent_control_v1.py',
+    'server\spire\silent_control_v2.py',
+    'server\spire\regent_control_v1.py',
+    'server\spire\regent_control_v2.py',
+    'server\spire\necro_control_v1.py',
+    'server\spire\necro_control_v2.py'
 )
 
 foreach ($relReq in $requiredDistFiles) {

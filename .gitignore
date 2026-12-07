@@ -1,9 +1,14 @@
 # Build outputs
 mod/bin/
 mod/obj/
+modelib-mod/adapter/bin/
+modelib-mod/adapter/obj/
+modelib-mod/tests/ParityVerifier/bin/
+modelib-mod/tests/ParityVerifier/obj/
 dist/
 workshop/upload/
 workshop/uploader/
+workshop-modelib/upload/
 
 # Compile-time game reference DLLs (copy from your STS2 install; see mod/refs/README.md)
 mod/refs/*.dll

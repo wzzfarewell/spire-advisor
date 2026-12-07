@@ -1,0 +1,64 @@
+{
+  "id": "Modelib.SpireNet",
+  "name": "SpireNet for Modelib (6-Role AI Adapter & Auto-Switch Model)",
+  "author": "YuuLuo",
+  "description": "Standalone SpireNet observation adapter plugin (PublicInputsV2 + Calc3 + Calc4) and 6-role AI model package for Modelib. Auto-scans bare .pt checkpoints from SpireNet GitHub Releases (reuses SpireAdvisor models/ & Python environment when present).",
+  "version": "1.6.2",
+  "has_pck": false,
+  "has_dll": false,
+  "dependencies": [
+    {
+      "id": "Modelib",
+      "min_version": "0.10.0"
+    }
+  ],
+  "affects_gameplay": false,
+  "min_game_version": "0.114.0",
+  "modelib_adapter": {
+    "assembly": "adapter/SpireNetAdapter.dll"
+  },
+  "modelib_model": {
+    "id": "spirenet",
+    "name": "SpireNet (6-Role Auto)",
+    "version": "1.6.2",
+    "roles": [
+      "play",
+      "advise"
+    ],
+    "characters": [
+      "IRONCLAD",
+      "SILENT",
+      "DEFECT",
+      "REGENT",
+      "NECROBINDER",
+      "FOOL"
+    ],
+    "commands": {
+      "windows": [
+        "powershell.exe",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "runner/launch.ps1"
+      ],
+      "macos": [
+        "/bin/sh",
+        "runner/launch.sh"
+      ],
+      "linux": [
+        "/bin/sh",
+        "runner/launch.sh"
+      ]
+    },
+    "command": [
+      "powershell.exe",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "runner/launch.ps1"
+    ],
+    "description": "6-role SpireNet AI (Play + Advise) with automatic character hot-switching & reset_flags negotiation (795 / 6939 / 15131 / 16775963 / 33553179). Drop bare .pt files from https://github.com/YuuLuo/spirenet/releases into %APPDATA%/Modelib/spirenet_models/ or models/ (also reuses SpireAdvisor models/ & Python venv)."
+  }
+}

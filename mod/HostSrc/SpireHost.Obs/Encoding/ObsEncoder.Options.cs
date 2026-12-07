@@ -551,6 +551,10 @@ public sealed partial class ObsEncoder
             {
                 f |= OptionFlag.OnSale;
             }
+            if (Options.Calc6Truth && e is MerchantPotionEntry && e.IsStocked && !_ctx.Players[seat].HasOpenPotionSlots)
+            {
+                f |= OptionFlag.Locked;
+            }
             _w.Set(T.Options, r, OptionC.Flags, f);
             _w.Set(T.Options, r, OptionC.Price, e.IsStocked ? e.Cost : -1);
             switch (e)

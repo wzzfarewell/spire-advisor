@@ -79,7 +79,7 @@ if (-not $NoBuild -and -not $Uninstall) {
 
     # Bundle clean local Python inference sidecar (auto-started on game launch, auto-stopped on exit)
     $serverSrc = Join-Path $repoDir 'server'
-    foreach ($sf in @('advisor_server.py', 'infer.py', 'protocol.py', 'ux_guard.py', 'requirements.txt', 'start_server.ps1', 'start_server.sh')) {
+    foreach ($sf in @('advisor_server.py', 'infer.py', 'mirror_probe.py', 'protocol.py', 'ux_guard.py', 'requirements.txt', 'start_server.ps1', 'start_server.sh')) {
         Copy-Item -LiteralPath (Join-Path $serverSrc $sf) -Destination (Join-Path $dist "server\$sf")
     }
     Get-ChildItem -LiteralPath (Join-Path $serverSrc 'spire') -Filter '*.py' -File | ForEach-Object {

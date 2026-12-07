@@ -100,6 +100,10 @@ class AdvisorRequestHandler(socketserver.BaseRequestHandler):
                 except Exception as e:
                     log.warning("%s: request error: %s: %s", peer, type(e).__name__, e)
                     resp = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+                    try:
+                        resp["reset_flags"] = int(engine.model.reset_flags)
+                    except Exception:
+                        pass
                     if isinstance(req_id, int) and not isinstance(req_id, bool):
                         resp["id"] = req_id
 
@@ -261,6 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ckpt", type=Path, default=None, help="path to SpireNet checkpoint (.pt); pins a single model")
     ap.add_argument("--model", default="auto", help="auto|silent|defect|ironclad|fool|regent|necrobinder (or filename substring in models/) when --ckpt is omitted")
     ap.add_argument("--models-dir", type=Path, default=None, help="directory containing character .pt checkpoints (overrides default models/)")
+    ap.add_argument("--extra-models-dir", type=Path, action="append", default=[], help="additional directories to scan for .pt checkpoints (repeatable)")
     ap.add_argument("--no-auto-switch", action="store_true", help="disable automatic per-character model switching in models/")
     ap.add_argument("--weights", choices=("ema", "online"), default="ema", help="checkpoint weight branch")
     ap.add_argument("--host", default="127.0.0.1", help="TCP bind host (default: 127.0.0.1)")
@@ -287,13 +292,15 @@ def main(argv: list[str] | None = None) -> int:
 
     explicit_pin = args.ckpt is not None or (args.model and args.model.strip().lower() != "auto")
     models_dir = resolve_models_dir(args.models_dir)
+    extra_models_dirs = tuple(args.extra_models_dir or ())
     allow_auto_switch = (not explicit_pin) and (not args.no_auto_switch)
+    selection_mode = "auto" if allow_auto_switch else "manual"
 
     candidates: list[Path]
     if args.ckpt is not None:
         candidates = [args.ckpt] if args.ckpt.is_file() else []
     else:
-        candidates = candidate_ckpts(models_dir, args.model)
+        candidates = candidate_ckpts(models_dir, args.model, extra_models_dirs=extra_models_dirs)
 
     if not candidates:
         log.error(
@@ -310,7 +317,9 @@ def main(argv: list[str] | None = None) -> int:
     failed_startup: list[Path] = []
     last_err: Exception | None = None
     for cand in candidates:
-        char_ckpts = {} if explicit_pin else discover_character_ckpts(models_dir, exclude=failed_startup)
+        char_ckpts = discover_character_ckpts(
+            models_dir, exclude=failed_startup, extra_models_dirs=extra_models_dirs
+        )
         try:
             engine = AdvisorEngine(
                 cand,
@@ -320,8 +329,10 @@ def main(argv: list[str] | None = None) -> int:
                 vocab_dir=args.vocab_dir,
                 ux_guard=not args.no_ux_guard,
                 char_ckpts=char_ckpts,
-                models_dir=None if explicit_pin else models_dir,
+                models_dir=models_dir,
+                extra_models_dirs=extra_models_dirs,
                 allow_auto_switch=allow_auto_switch,
+                selection_mode=selection_mode,
             )
             break
         except Exception as e:

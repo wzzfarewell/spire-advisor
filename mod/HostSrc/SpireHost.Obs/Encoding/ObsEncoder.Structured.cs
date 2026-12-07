@@ -83,20 +83,64 @@ public sealed partial class ObsEncoder
                 }
             }
         }
-        else if (ev is ThermaeNonupeipe)
+        else if (ev is ThermaeNonupeipe tn)
         {
-            string? relicEntry = b.TextKey switch
+            if (b.TextKey == "THERMAE_NONUPEIPE.pages.INITIAL.options.DRINK_WATERS")
             {
-                "THERMAE_NONUPEIPE.pages.INITIAL.options.THERMAL_BATHS" => "BATH_TOWEL",
-                "THERMAE_NONUPEIPE.pages.INITIAL.options.PRIVATE_OASIS" => "BATH_ROBES",
-                _ => null,
-            };
-            if (relicEntry != null)
-            {
-                int relId = _v.Id("relic", relicEntry);
-                if (relId > VocabSet.PadId)
+                RelicModel? drink = tn._drinkRelic;
+                if (drink == null)
                 {
-                    _w.AddStructRef(T.Options, optRow, StructRefRole.EventGainRelic, relId, 0, 0, 1);
+                    for (int m = 0; m < b.Models.Count; m++)
+                    {
+                        if (b.Models[m] is RelicModel rm)
+                        {
+                            drink = rm;
+                            break;
+                        }
+                    }
+                }
+                if (drink != null)
+                {
+                    int relId = _v.Model("relic", drink);
+                    if (relId > VocabSet.PadId)
+                    {
+                        _w.AddStructRef(T.Options, optRow, StructRefRole.EventGainRelic, relId, 0, 0, 1);
+                    }
+                }
+            }
+            else
+            {
+                string? relicEntry = b.TextKey switch
+                {
+                    "THERMAE_NONUPEIPE.pages.INITIAL.options.THERMAL_BATHS" => "BATH_TOWEL",
+                    "THERMAE_NONUPEIPE.pages.INITIAL.options.PRIVATE_OASIS" => "BATH_ROBES",
+                    _ => null,
+                };
+                if (relicEntry != null)
+                {
+                    int relId = _v.Id("relic", relicEntry);
+                    if (relId > VocabSet.PadId)
+                    {
+                        _w.AddStructRef(T.Options, optRow, StructRefRole.EventGainRelic, relId, 0, 0, 1);
+                    }
+                }
+            }
+        }
+        else if (ev is RanwidTheElder)
+        {
+            if (b.TextKey == "RANWID_THE_ELDER.pages.INITIAL.options.RELIC")
+            {
+                for (int m = 0; m < b.Models.Count; m++)
+                {
+                    if (b.Models[m] is RelicModel loseRelic)
+                    {
+                        int loseId = _v.Model("relic", loseRelic);
+                        if (loseId > VocabSet.PadId)
+                        {
+                            _w.AddStructRef(T.Options, optRow, StructRefRole.EventLoseRelic, loseId, 0, 0, 1);
+                        }
+                        break;
+                    }
                 }
             }
         }

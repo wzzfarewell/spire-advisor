@@ -241,6 +241,61 @@ class MechShared:
     p_usable: Tensor | None = None
 
 
+_MECH_SHARED_FIELDS: tuple[str, ...] = (
+    "row_id",
+    "sink_b_rows",
+    "sink_bt_rows",
+    "tok_ok",
+    "b_tok",
+    "tok_idx_clamped",
+    "tok_idx_read",
+    "rel0_tok_ok",
+    "rel0_tok",
+    "rel0_b",
+    "act_seat_num",
+    "act_seat_of_tok",
+    "has_act_seat",
+    "is_act_seat",
+    "seat_b",
+    "turn_b",
+    "has_turn_b",
+    "is_relic",
+    "is_rel_own",
+    "is_cr",
+    "cr_kind",
+    "cr_seat",
+    "cr_alive",
+    "cr_hit",
+    "cr_hp",
+    "cr_block",
+    "is_enemy_alive",
+    "tok_role",
+    "is_pow",
+    "pw_tok",
+    "pw_on_p",
+    "pw_on_e",
+    "orb_b",
+    "is_card",
+    "c_in_hand",
+    "is_pot",
+    "p_owned",
+    "p_usable",
+)
+
+
+def pack_mech_shared(sh: MechShared) -> tuple[Tensor | None, ...]:
+    """Flatten :class:`MechShared` tensor fields into a fixed-length tuple for modular ``torch.compile``."""
+    return tuple(getattr(sh, name) for name in _MECH_SHARED_FIELDS)
+
+
+def unpack_mech_shared(packed: tuple[Tensor | None, ...], B: int, T: int, M: int, dev: torch.device) -> MechShared:
+    """Reconstruct :class:`MechShared` from :func:`pack_mech_shared`."""
+    sink_b = MECH_SINK_B if dev.type == "cuda" else 1
+    sink_bt = MECH_SINK_BT if dev.type == "cuda" else 1
+    kw = dict(zip(_MECH_SHARED_FIELDS, packed))
+    return MechShared(B=B, T=T, BT=B * T, M=M, dev=dev, sink_b=sink_b, sink_bt=sink_bt, **kw)  # type: ignore[arg-type]
+
+
 def build_mech_shared(
     slots: MechSlots,
     seat_cols: Tensor,
@@ -789,7 +844,7 @@ class RelicMech(nn.Module):
             self.global_in.weight.copy_(init["global_in.weight"])
             self.global_post.weight.copy_(init["global_post.weight"])
 
-    def extract_mech(
+    def extract_raw_mech(
         self,
         types: Tensor,
         raw: Tensor,
@@ -800,9 +855,8 @@ class RelicMech(nn.Module):
         out_dtype: torch.dtype,
         *,
         shared: MechShared | None = None,
-    ) -> tuple[list[Tensor], Tensor, Tensor, Tensor, Tensor]:
-        """Return flat list of folded no-grad feature parts and differentiable effective weights for fused GEMM:
-        ``(ent_parts [sum=70], ent_weight (d, 70), g_feat (B, 29), g_pre_weight (d, 29), g_post_weight (d, 29))``."""
+    ) -> tuple[list[Tensor], Tensor]:
+        """Pure no-grad feature extraction returning ``(ent_parts [sum=70], g_feat (B, 29))`` in ``out_dtype``."""
         with torch.no_grad():
             if shared is None:
                 shared = build_mech_shared(
@@ -916,12 +970,33 @@ class RelicMech(nn.Module):
                 dim=-1,
             ).to(out_dtype) * is_relic_f
             ent_parts = [mech_dt, oh_cr, r_flags_b[:, :4], (progress.to(out_dtype) * is_relic_f.squeeze(-1)).unsqueeze(-1), r_flags_b[:, 4:]]
+        return ent_parts, g_feat
 
+    def mech_weights(self, out_dtype: torch.dtype) -> tuple[Tensor, Tensor, Tensor]:
+        """Return folded differentiable effective weights ``(ent_weight (d, 70), g_pre_w (d, 29), g_post_w (d, 29))``."""
         w = self.relic_in.weight.to(out_dtype)
         w_cnt = F.linear(w[:, 32:48], self.cnt_emb.weight.to(out_dtype))  # (d, 18)
         w_rem = F.linear(w[:, 48:64], self.rem_emb.weight.to(out_dtype))  # (d, 12)
         ent_w = torch.cat([w[:, :32], w_cnt, w_rem, w[:, 64:72]], dim=1)  # (d, 70)
-        return ent_parts, ent_w, g_feat, self.global_in.weight.to(out_dtype), self.global_post.weight.to(out_dtype)
+        return ent_w, self.global_in.weight.to(out_dtype), self.global_post.weight.to(out_dtype)
+
+    def extract_mech(
+        self,
+        types: Tensor,
+        raw: Tensor,
+        rel: Tensor,
+        dest: Tensor,
+        B: int,
+        T: int,
+        out_dtype: torch.dtype,
+        *,
+        shared: MechShared | None = None,
+    ) -> tuple[list[Tensor], Tensor, Tensor, Tensor, Tensor]:
+        """Return flat list of folded no-grad feature parts and differentiable effective weights for fused GEMM:
+        ``(ent_parts [sum=70], ent_weight (d, 70), g_feat (B, 29), g_pre_weight (d, 29), g_post_weight (d, 29))``."""
+        ent_parts, g_feat = self.extract_raw_mech(types, raw, rel, dest, B, T, out_dtype, shared=shared)
+        ent_w, g_pre_w, g_post_w = self.mech_weights(out_dtype)
+        return ent_parts, ent_w, g_feat, g_pre_w, g_post_w
 
     def forward(
         self,

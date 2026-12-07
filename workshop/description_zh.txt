@@ -1,15 +1,15 @@
-[h1]SpireAdvisor v1.6 — 《杀戮尖塔2》全 6 角色实时 AI 决策顾问 & 可观赏自动爬塔 Mod[/h1]
+[h1]SpireAdvisor v1.7.3 — 《杀戮尖塔2》全 6 角色实时 AI 决策顾问 & 可观赏自动爬塔 Mod[/h1]
 
-[b]SpireAdvisor[/b] 是一款面向《杀戮尖塔2》（Slay the Spire 2，v0.114.0）的实时 AI 决策顾问与自动爬塔 Mod。接入开源 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 强化学习模型，完整支持全 6 个角色（铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者），在每个决策点实时展示出牌/选牌/路线/商店胜率推荐，并支持一键可观赏自动爬塔。
+[b]SpireAdvisor[/b] 是一款面向《杀戮尖塔2》（Slay the Spire 2，v0.114.0）的实时 AI 决策顾问与自动爬塔 Mod。接入开源 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 强化学习模型，完整支持全 6 个角色（铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者）标准模式与恐惧模式（Dread）最新权重，在每个决策点实时展示出牌/选牌/路线/商店胜率推荐，并支持一键可观赏自动爬塔。
 
 [b]内置本地推理服务，零 Python 开箱即用：开游戏自动启动，关游戏自动退出零残留！[/b]
 
-[h2]🆕 v1.6.0 主要更新与修复[/h2]
+[h2]🆕 v1.7.3 主要更新与修复（含 v1.7.0–v1.7.2）[/h2]
 [list]
-[*][b]全 6 角色 19M EMA 新权重完整支持[/b]：原生支持铁甲战士（Ironclad）、静默猎手（Silent）、故障机器人（Defect）、储君（Regent）、亡灵契约师（Necrobinder）与愚者（Fool）全部 6 角色最新 19M EMA 模型，自动热切换并无缝协商观测协议（795 / 6939 / 16775963 / 33553179）。
-[*][b]PublicInputsV2、Calc3 与 Calc4 精准结算同步[/b]：升级 C# 公开观测编码器（Tables 21–26、遗物触发就绪、下回合返手、Calc3/Calc4 精准结算）及纯 Python 推理端，新增水晶球（[code]crystal_mech[/code]）、全角色卡组机制（[code]class_deck_mech[/code]）、愚者机制（[code]fool_mech[/code]）与储君模型适配，与参考引擎逐位对齐。
-[*][b]UXGuard v6 与 CycleBan 升级[/b]：接入卡牌奖励预推理重检、混沌药水防误禁与故障机器人黑球目标修正；100% 向后兼容 SpireNet v2.0 与 v1.1 全部历史权重。
-[*][b]包含 v1.5.0 全部加固[/b]：Trial 事件弃局弹窗修复、零 Python 引导加固（Windows Job Object 进程树清理、并发引导锁、断点自愈）与主线程零卡顿。
+[*][b]修复潘多拉魔盒 RNG 二次消耗 Bug（v1.7.3）[/b]：修复 [code]DrawKnowledgeTracker.TransformPrefix[/code]（及 [code]UpgradePrefix / CmdAddPrefix[/code]）提前遍历原版延迟 LINQ 迭代器导致潘多拉魔盒转牌 RNG 多抽一轮的问题；改为战斗外直接跳过 + Harmony [code]ref[/code] 单次物化，100% 保证与原版种子和随机序列一致。
+[*][b]全 6 角色 1207 专精控制模块完整支持（v1.7.2）[/b]：内置纯 Python 跨平台实现 [code]fool_control_v1[/code]（84% 胜率愚者）、[code]defect_detail_v1[/code]（12 层机器人）及铁甲/静默/储君/亡灵 [code]control_v1/v2[/code]，与训练侧 0 误差 bit-exact 对齐，支持 6 角色最新 1207 权重与恐惧模式 [code]orb_control_v1[/code]，同时 100% 向下兼容 [code]w3ult / 1130all / v2.1 / v2.0[/code]。
+[*][b]Apple M1 / macOS MPS 兼容修复（v1.7.1）[/b]：清除推理路径中全部 [code]int64[/code] 原子操作，[code]--device auto[/code] 支持重载/推理异常自动回退 CPU。
+[*][b]Wave3Ult（Calc5 / Calc6 / Calc6r4）与交互修复（v1.7.0）[/b]：同步 35 个 Calc6r4 公平观测编码文件；修复潘多拉魔盒只读展示界面自动确认卡住、以及污浊药水商店与大地图可用性判定。
 [/list]
 
 [h2]🚀 只需 2 步即可上手（无需手动折腾 server）[/h2]

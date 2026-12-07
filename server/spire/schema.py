@@ -132,6 +132,45 @@ class G(IntEnum):
     SEAT_STATUS1 = 57
     SEAT_STATUS2 = 58
     SEAT_STATUS3 = 59
+    SEL_ENCHANT_ID = 60  # CARD_SELECT DECK_ENCHANT: target enchantment vocab id (0 when absent)
+    SEL_ENCHANT_AMOUNT = 61  # CARD_SELECT DECK_ENCHANT: target enchantment amount (0 when absent)
+    ACT_DOMINION = 62  # Calc5 (bit 25): active Dread Act Dominion canonical ID (ActDominion, 0..13; 0 when OFF)
+    ACT_DOMINION_FLAGS = 63  # Calc5 (bit 25): Dread Act Dominion flags bitmask (ActDominionFlag, 8-bit; 0 when OFF)
+
+
+class ActDominion(IntEnum):
+    """GLOBAL[ACT_DOMINION] canonical Dread Act Dominion IDs (Calc5, ResetFlag.CALC5_TRUTH bit 25)."""
+
+    NONE = 0
+    AEONGLASS = 1
+    CEREMONIAL_BEAST = 2
+    INSATIABLE = 3
+    KAISER_CRAB = 4
+    KIN = 5
+    KNOWLEDGE_DEMON = 6
+    LAGAVULIN_MATRIARCH = 7
+    QUEEN = 8
+    SOUL_FYSH = 9
+    TEST_SUBJECT = 10
+    VANTOM = 11
+    WATERFALL_GIANT = 12
+    UNKNOWN = 13
+
+
+class ActDominionFlag(IntFlag):
+    """GLOBAL[ACT_DOMINION_FLAGS] 8-bit mask (Calc5, ResetFlag.CALC5_TRUTH bit 25)."""
+
+    IS_DREAD_RUN = 1 << 0
+    ACTIVE_IN_COMBAT = 1 << 1
+    ACTIVE_IN_RUN = 1 << 2
+    CLEARED_FOR_BOSS = 1 << 3
+    IS_ENEMY_BUFF_DOMINION = 1 << 4
+    IS_PLAYER_DEBUFF_DOMINION = 1 << 5
+    HAS_SLIPPERY_DOMINION = 1 << 6
+    HAS_EXPLOSIVE_DOMINION = 1 << 7
+
+
+ACT_DOMINION_FLAG_VALID_MASK: Final = (1 << 8) - 1
 
 
 # GLOBAL slots that only carry protocol information in TERMINAL frames (never policy features).
@@ -405,7 +444,7 @@ class ResetFlag(IntFlag):
     STRUCTURED_REFS = 1 << 12
     # CONTRACT_INPUT_1129.md: Public Inputs v2 (Disintegration calc fix + TriggerArmed + ReturnsNextTurn + Tables 21-23)
     PUBLIC_INPUTS_V2 = 1 << 13
-    # Calc3 truth fixes (bits 14..23, Host EncoderOptions.cs)
+    # Calc3 truth fixes (bits 14..23, unified-1129-calc3 Host EncoderOptions.cs:109-118)
     CALC_TAINTED = 1 << 14
     CALC_WITHERING_PRESENCE = 1 << 15
     CALC_STEAM_ERUPTION = 1 << 16
@@ -416,8 +455,14 @@ class ResetFlag(IntFlag):
     CALC_BLOCK_AND_LETHAL_GUARDS = 1 << 21
     CALC_NECRO_REGENT_TRUTH = 1 << 22
     CALC_CLASS_TRUTH_MISC = 1 << 23
-    # Calc4 truth & macro event STRUCT_REF fixes (bit 24, Host SchemaV1.cs)
+    # Calc4 truth & macro event STRUCT_REF fixes (bit 24, unified-1130-calc4-cand Host SchemaV1.cs)
     CALC4_TRUTH = 1 << 24
+    # Calc5 causal truth & zero-init additive channels (bit 25, unified-1202-calc5-cand Host SchemaV1.cs):
+    # POT_CALC (Table 27), CARD_X_CALC (Table 28), FOE_CALC5 (Table 29), GLOBAL[62..63] ActDominion, Slippery/Explosive Calc
+    CALC5_TRUTH = 1 << 25
+    # Calc6 exact combat solvers & zero-init additive channels (bit 26, unified-1202-calc6-cand Host SchemaV1.cs):
+    # FOE_CALC6 (Table 30) + TURN_CALC6 (Table 31) + Death-Guard/Bound/Defect-Orb/Necro-Doom+Summon/Surrounded/Stun/ShopLock
+    CALC6_TRUTH = 1 << 26
 
 
 # All 10 Calc3 truth-fix bits (bits 14..23 = 0x3FF << 14 = 16760832).
@@ -437,6 +482,12 @@ RESET_FLAGS_CALC3_ALL: Final = (
 # Calc4 truth-fix bit (bit 24 = 1 << 24 = 16777216).
 RESET_FLAGS_CALC4_ALL: Final = ResetFlag.CALC4_TRUTH
 
+# Calc5 truth-fix bit (bit 25 = 1 << 25 = 33554432).
+RESET_FLAGS_CALC5_ALL: Final = ResetFlag.CALC5_TRUTH
+
+# Calc6 truth-fix bit (bit 26 = 1 << 26 = 67108864).
+RESET_FLAGS_CALC6_ALL: Final = ResetFlag.CALC6_TRUTH
+
 # Flags the Python side sends by default. DECISIONS-H1 F.2 overrides schema 7.1 here:
 # combat frames carry neither the map nor the deck by default (schema 7.1 lists both bits as 1).
 RESET_FLAGS_DEFAULT: Final = ResetFlag.AUTO_SINGLE | ResetFlag.UPGRADE_PREVIEWS | ResetFlag.TARGET_PREVIEWS
@@ -447,13 +498,17 @@ RESET_FLAGS_SCHEMA_DEFAULT: Final = RESET_FLAGS_DEFAULT | ResetFlag.MAP_IN_COMBA
 def reset_flags_for(forecast: bool, base: int = RESET_FLAGS_DEFAULT, *, calc: bool = False,
                     map_in_combat: bool = False, known_draw_positions: bool = False,
                     structured_obs: bool = False, public_inputs_v2: bool = False,
-                    calc3: bool = False, calc4: bool = False) -> int:
+                    calc3: bool = False, calc4: bool = False, calc5: bool = False,
+                    calc6: bool = False) -> int:
     """RESET flags for a tokenizer config: ``base`` with the FORECAST bit iff ``forecast``, the CALC bit iff
     ``calc`` (CALC needs TARGET_PREVIEWS: notes/calc/contract.md 2.1), the MAP_IN_COMBAT bit iff
     ``map_in_combat`` (callers pass ``tokenizer.route_summary``: notes/inputs2/contract.md 1), the
     KNOWN_DRAW_POSITIONS bit iff ``known_draw_positions``, the STRUCTURED_REFS bit iff ``structured_obs``,
-    the PUBLIC_INPUTS_V2 bit iff ``public_inputs_v2``, all 10 Calc3 truth-fix bits iff ``calc3``, and the
-    Calc4 truth-fix bit (bit 24) iff ``calc4`` (combine with ``calc3=True`` for ``33553179``)."""
+    the PUBLIC_INPUTS_V2 bit iff ``public_inputs_v2``, all 10 Calc3 truth-fix bits iff ``calc3``, the
+    Calc4 truth-fix bit (bit 24) iff ``calc4`` (combine with ``calc3=True`` for ``33553179``), the
+    Calc5 truth-fix bit (bit 25) iff ``calc5`` (combine with ``calc3=True, calc4=True`` for ``67107611``),
+    and the Calc6 truth-fix bit (bit 26) iff ``calc6`` (combine with ``calc3=True, calc4=True, calc5=True``
+    for ``134216475``)."""
     out = (int(base) & ~int(ResetFlag.FORECAST)) | (int(ResetFlag.FORECAST) if forecast else 0)
     out = (out & ~int(ResetFlag.CALC)) | (int(ResetFlag.CALC) if calc else 0)
     out = (out & ~int(ResetFlag.MAP_IN_COMBAT)) | (int(ResetFlag.MAP_IN_COMBAT) if map_in_combat else 0)
@@ -466,6 +521,10 @@ def reset_flags_for(forecast: bool, base: int = RESET_FLAGS_DEFAULT, *, calc: bo
         out |= int(RESET_FLAGS_CALC3_ALL)
     if calc4:
         out |= int(RESET_FLAGS_CALC4_ALL)
+    if calc5:
+        out |= int(RESET_FLAGS_CALC5_ALL)
+    if calc6:
+        out |= int(RESET_FLAGS_CALC6_ALL)
     assert not calc or out & int(ResetFlag.TARGET_PREVIEWS), "ResetFlag.CALC needs TARGET_PREVIEWS (bit 16)"
     # the hidden trailer cannot come from here (notes/critic/contract.md 1.2): no parameter, and not via ``base``
     assert not out & int(ResetFlag.HIDDEN), "reset_flags_for: ResetFlag.HIDDEN (bit 1024) is training-only"
@@ -528,6 +587,19 @@ class HandFlag(IntFlag):
     GLOW_GOLD = 1 << 1
     GLOW_RED = 1 << 2
     UNPLAYABLE_ICON = 1 << 3
+
+
+class Calc6HandFlag(IntFlag):
+    """Calc6r3 CARDS.hand_flags bits 4..7 (HAND rows only, populated under ResetFlag.CALC6_TRUTH).
+
+    Kept separate from :class:`HandFlag` (bits 0..3) so legacy tokenizer bit slices and invariants
+    on ``HandFlag`` stay unchanged.
+    """
+
+    ORB_LETHAL_FIRST_STEP = 1 << 4        # 16
+    ORB_OVERFLOWS_DARK_NONLETHAL = 1 << 5 # 32
+    ORB_PROTECTS_DARK = 1 << 6            # 64
+    ORB_LOOP_SLOT0_UPGRADE = 1 << 7       # 128
 
 
 N_KEYWORD_BITS: Final = 7  # CARDS.keyword_bits bit (k-1) = CardKeyword k, k = 1..7
@@ -988,11 +1060,14 @@ MAX_FRAME_BYTES_CALC: Final = MAX_FRAME_BYTES_FORECAST + CALC_MAX_BYTES  # the r
 
 
 def n_tables_for(forecast: bool, calc: bool, hidden: bool = False, structured_obs: bool = False,
-                 public_inputs_v2: bool = False) -> int:
-    """Header N_TABLES of a frame carrying the FORECAST / calc / STRUCT_REF / PUB_V2 / HDRAW trailers
-    (notes/calc/contract.md 2.2, notes/critic/contract.md 1.3, STRUCTURED_OBS_CONTRACT.md, CONTRACT_INPUT_1129.md)."""
+                 public_inputs_v2: bool = False, calc5_inputs: bool = False,
+                 calc6_inputs: bool = False) -> int:
+    """Header N_TABLES of a frame carrying the FORECAST / calc / STRUCT_REF / PUB_V2 / CALC5 / CALC6 / HDRAW trailers
+    (notes/calc/contract.md 2.2, notes/critic/contract.md 1.3, STRUCTURED_OBS_CONTRACT.md, CONTRACT_INPUT_1129.md,
+    calc5_build_and_gate_report.md, calc6_build_and_gate_report.md)."""
     return (N_TABLES + int(forecast) + N_TABLES_CALC_EXTRA * int(calc) + int(structured_obs)
-            + N_TABLES_PUB_V2_EXTRA * int(public_inputs_v2) + int(hidden))
+            + N_TABLES_PUB_V2_EXTRA * int(public_inputs_v2) + N_TABLES_CALC5_EXTRA * int(calc5_inputs)
+            + N_TABLES_CALC6_EXTRA * int(calc6_inputs) + int(hidden))
 
 
 # --------------------------------------------------------------------------- extension table HDRAW (hidden)
@@ -1242,6 +1317,252 @@ PUB_V2_MAX_BYTES: Final = (
 )
 MAX_FRAME_BYTES_PUBLIC_V2: Final = MAX_FRAME_BYTES_STRUCT_REF + PUB_V2_MAX_BYTES
 
+# --------------------------------------------------------------------------- extension tables POT_CALC / CARD_X_CALC / FOE_CALC5 (Tables 27-29)
+# calc5_build_and_gate_report.md: with ResetFlag.CALC5_TRUTH (1 << 25), appended after PUB_PARENT_MENU (Table 26)
+# and before training-only HDRAW (if present), in table-id order 27, 28, 29.
+
+
+class PotCalcCol(IntEnum):
+    OWNER_POTION_ROW = 0
+    BEST_TARGET_ROW = 1
+    DMG_SINGLE = 2
+    DMG_AOE = 3
+    BLOCK_GAIN = 4
+    HEAL_GAIN = 5
+    ENERGY_GAIN = 6
+    DRAW_GAIN = 7
+    VULN_AMT = 8
+    WEAK_AMT = 9
+    STR_GAIN = 10
+    DEX_GAIN = 11
+    POISON_AMT = 12
+    AUX_AMT = 13
+    HP_LOSS_MIN_WITH_POT = 14
+    FOE_KILLS_WITH_POT = 15
+    FLAGS = 16
+
+
+class PotCalcFlag(IntFlag):
+    USABLE = 1 << 0
+    DIRECT_KILL = 1 << 1
+    LETHAL_ENABLING = 1 << 2
+    KILLS_ATTACKER = 1 << 3
+    SAVES_LETHAL = 1 << 4
+    REDUCES_HP_LOSS = 1 << 5
+    BLOCKED_BY_ARTIFACT = 1 << 6
+    SELF_DAMAGING = 1 << 7
+    HAS_RANDOM_OR_CHOICE = 1 << 8
+    DETERMINISTIC_EXACT = 1 << 9
+    GRANTS_INTANGIBLE = 1 << 10
+    GRANTS_BUFFER = 1 << 11
+    GRANTS_EXTRA_TURN = 1 << 12
+    GRANTS_UTILITY_BUFF = 1 << 13
+    IS_AUTOMATIC = 1 << 14
+    KILLS_ALL_FOES = 1 << 15
+
+
+POT_CALC_FLAG_VALID_MASK: Final = (1 << 16) - 1
+
+
+class CardXCalcCol(IntEnum):
+    OWNER_CARD_ROW = 0
+    COST_SENTINEL = 1
+    RAW_RESOURCE = 2
+    EFFECTIVE_X = 3
+    EFFECTIVE_HITS = 4
+    BEST_FOE_ROW = 5
+    TOTAL_DMG_BEST_FOE = 6
+    FLAGS = 7
+
+
+class CardXSentinel(IntEnum):
+    ENERGY_X = -2
+    STAR_X = -3
+
+
+class CardXCalcFlag(IntFlag):
+    IS_ENERGY_X = 1 << 0
+    IS_STAR_X = 1 << 1
+    IS_ZERO_EFFECT_X = 1 << 2
+    IS_ZERO_EFFECT_RETAIN_OR_EXHAUST = 1 << 3
+    HAS_CHEMICAL_X = 1 << 4
+    HAS_PLUS_ONE_UPGRADE = 1 << 5
+    IS_RETAIN = 1 << 6
+    IS_EXHAUST = 1 << 7
+    IS_HEAVENLY_DRILL_DOUBLED = 1 << 8
+    CAN_KILL_BEST_FOE = 1 << 9
+    IS_PLAYABLE = 1 << 10
+
+
+CARD_X_CALC_FLAG_VALID_MASK: Final = (1 << 11) - 1
+
+
+class FoeCalc5Col(IntEnum):
+    OWNER_ROW = 0
+    SLIPPERY_AMT = 1
+    MAX_HITS_REACHABLE = 2
+    HP_DMG_REACHABLE = 3
+    POST_SLIP_POISON_DMG = 4
+    EXPLOSIVE_DMG = 5
+    EXPLOSIVE_SELF_LOSS_NOW = 6
+    EXPLOSIVE_SELF_LOSS_MIN = 7
+    DEATH_BLOW_DMG = 8
+    COUNTDOWN_TURNS = 9
+    FLAGS = 10
+
+
+class FoeCalc5Flag(IntFlag):
+    HAS_SLIPPERY = 1 << 0
+    CAN_STRIP_ALL_SLIPPERY = 1 << 1
+    HAS_EXPLOSIVE = 1 << 2
+    DIRECT_KILL_LETHAL_NOW = 1 << 3
+    DIRECT_KILL_LETHAL_EVEN_MAX_BLOCK = 1 << 4
+    DIRECT_KILL_DEALS_HP_LOSS = 1 << 5
+    IS_DEATH_BLOW_INTENT = 1 << 6
+    HAS_STEAM_ERUPTION = 1 << 7
+    IS_SANDPIT_LETHAL_NEXT_TURN = 1 << 8
+    CANCELS_MAGIC_BOMB_ON_KILL = 1 << 9
+    EXPLOSIVE_KILLS_PLAYER_ON_TURN_END = 1 << 10
+
+
+FOE_CALC5_FLAG_VALID_MASK: Final = (1 << 11) - 1
+
+POT_CALC_TABLE: Final = 27
+CARD_X_CALC_TABLE: Final = 28
+FOE_CALC5_TABLE: Final = 29
+CALC5_TABLES: Final = (POT_CALC_TABLE, CARD_X_CALC_TABLE, FOE_CALC5_TABLE)
+POT_CALC_N_COLS: Final = len(PotCalcCol)
+CARD_X_CALC_N_COLS: Final = len(CardXCalcCol)
+FOE_CALC5_N_COLS: Final = len(FoeCalc5Col)
+CALC5_N_COLS: Final = (POT_CALC_N_COLS, CARD_X_CALC_N_COLS, FOE_CALC5_N_COLS)
+POT_CALC_MAX_ROWS: Final = 48
+CARD_X_CALC_MAX_ROWS: Final = 64
+FOE_CALC5_MAX_ROWS: Final = 32
+CALC5_MAX_ROWS: Final = (POT_CALC_MAX_ROWS, CARD_X_CALC_MAX_ROWS, FOE_CALC5_MAX_ROWS)
+N_TABLES_CALC5_EXTRA: Final = 3
+POT_CALC_MAX_BYTES: Final = DIR_STRIDE * WORD + WORD * POT_CALC_MAX_ROWS * POT_CALC_N_COLS
+CARD_X_CALC_MAX_BYTES: Final = DIR_STRIDE * WORD + WORD * CARD_X_CALC_MAX_ROWS * CARD_X_CALC_N_COLS
+FOE_CALC5_MAX_BYTES: Final = DIR_STRIDE * WORD + WORD * FOE_CALC5_MAX_ROWS * FOE_CALC5_N_COLS
+CALC5_MAX_BYTES: Final = POT_CALC_MAX_BYTES + CARD_X_CALC_MAX_BYTES + FOE_CALC5_MAX_BYTES
+MAX_FRAME_BYTES_CALC5: Final = MAX_FRAME_BYTES_PUBLIC_V2 + CALC5_MAX_BYTES
+
+# --------------------------------------------------------------------------- extension tables FOE_CALC6 / TURN_CALC6 (Tables 30-31)
+# calc6_build_and_gate_report.md: with ResetFlag.CALC6_TRUTH (1 << 26), appended after FOE_CALC5 (Table 29)
+# and before training-only HDRAW (if present), in table-id order 30, 31.
+
+
+class FoeCalc6Col(IntEnum):
+    OWNER_ROW = 0
+    PHASE_KNOCKOUT_DMG = 1
+    DMG_TO_KNOCKOUT_GAP = 2
+    STUN_THRESHOLD_HP = 3
+    HP_DMG_TO_STUN = 4
+    STUN_DMG_DEFICIT = 5
+    PLAYABLE_DOOM_AFTER_ARTIFACT = 6
+    DOOM_GAP_AFTER_HAND = 7
+    ARTIFACT_AMT = 8
+    ORB_EVOKE_DMG_TO_FOE = 9
+    BACKSTAB_INCOMING_NOW = 10
+    BACKSTAB_INCOMING_FLIPPED = 11
+    PARTNER_ENRAGE_STR = 12
+    FLAGS = 13
+
+
+class FoeCalc6Flag(IntFlag):
+    CAN_KNOCKOUT_PHASE = 1 << 0
+    WOULD_REVIVE_OR_PHASE = 1 << 1
+    KNOCKOUT_CANCELS_ATTACK = 1 << 2
+    IS_INVULNERABLE = 1 << 3
+    HARDENED_SHELL_CAPPED = 1 << 4
+    HAS_PAINFUL_STABS = 1 << 5
+    HAS_NEMESIS = 1 << 6
+    NEMESIS_NEXT_TURN_INTANGIBLE = 1 << 7
+    HAS_STUN_THRESHOLD = 1 << 8
+    CAN_TRIGGER_STUN_THIS_TURN = 1 << 9
+    STUN_REMOVES_STRENGTH = 1 << 10
+    DOOM_LETHAL_WITH_HAND = 1 << 11
+    DOOM_LETHAL_BEFORE_ACT_WITH_HAND = 1 << 12
+    ARTIFACT_BLOCKS_DOOM = 1 << 13
+    IS_BACKSTABBING = 1 << 14
+    PARTNER_DEATH_ENRAGES = 1 << 15
+
+
+FOE_CALC6_FLAG_VALID_MASK: Final = (1 << 16) - 1
+
+
+class TurnCalc6Col(IntEnum):
+    OWNER_ROW = 0
+    BOUND_IN_HAND = 1
+    BOUND_PLAYABLE = 2
+    BOUND_REMAINING = 3
+    BEST_BOUND_BLOCK = 4
+    BEST_BOUND_DMG = 5
+    ORB_FRONT_KIND = 6
+    ORB_FRONT_EVOKE_VAL = 7
+    ORB_NET_FROST_BLOCK_REACHABLE = 8
+    ORB_NET_PLASMA_ENERGY_REACHABLE = 9
+    ORB_EVOKE_DMG_BEST_FOE = 10
+    ORB_HP_LOSS_MIN = 11
+    SUMMON_OSTY_HP_REACHABLE = 12
+    SUMMON_HP_LOSS_MIN = 13
+    UNPOWERED_INCOMING_DMG = 14
+    SURROUNDED_FACING = 15
+    FACE_FLIP_INCOMING_DELTA = 16
+    HP_LOSS_NOW_IF_FACE_FLIPPED = 17
+    HP_LOSS_MIN_IF_FACE_FLIPPED = 18
+    FLAGS = 19
+
+
+class OrbKind6(IntEnum):
+    NONE = 0
+    LIGHTNING = 1
+    FROST = 2
+    DARK = 3
+    PLASMA = 4
+    GLASS = 5
+
+
+class SurroundedFacing6(IntEnum):
+    NONE = 0
+    RIGHT = 1
+    LEFT = 2
+
+
+class TurnCalc6Flag(IntFlag):
+    HAS_CHAINS_OF_BINDING = 1 << 0
+    BOUND_SLOT_OPEN = 1 << 1
+    BOUND_LOCKED_OUT = 1 << 2
+    BOUND_MULTIPLE_PLAYABLE = 1 << 3
+    ORB_FULL_SLOTS = 1 << 4
+    ORB_DARK_LETHAL_NOW = 1 << 5
+    ORB_FROST_SAVES_LETHAL = 1 << 6
+    ORB_FROST_REDUCES_HP_LOSS = 1 << 7
+    ORB_EVOKE_KILLS_ANY_FOE = 1 << 8
+    HAS_SUMMON_IN_HAND = 1 << 9
+    SUMMON_SAVES_LETHAL = 1 << 10
+    SUMMON_REDUCES_HP_LOSS = 1 << 11
+    UNPOWERED_BYPASSES_OSTY = 1 << 12
+    FACE_FLIP_REDUCES_DAMAGE = 1 << 13
+    CAN_FLIP_FACING_WITH_HAND = 1 << 14
+
+
+TURN_CALC6_FLAG_VALID_MASK: Final = (1 << 15) - 1
+
+FOE_CALC6_TABLE: Final = 30
+TURN_CALC6_TABLE: Final = 31
+CALC6_TABLES: Final = (FOE_CALC6_TABLE, TURN_CALC6_TABLE)
+FOE_CALC6_N_COLS: Final = len(FoeCalc6Col)
+TURN_CALC6_N_COLS: Final = len(TurnCalc6Col)
+CALC6_N_COLS: Final = (FOE_CALC6_N_COLS, TURN_CALC6_N_COLS)
+FOE_CALC6_MAX_ROWS: Final = 32
+TURN_CALC6_MAX_ROWS: Final = 4
+CALC6_MAX_ROWS: Final = (FOE_CALC6_MAX_ROWS, TURN_CALC6_MAX_ROWS)
+N_TABLES_CALC6_EXTRA: Final = 2
+FOE_CALC6_MAX_BYTES: Final = DIR_STRIDE * WORD + WORD * FOE_CALC6_MAX_ROWS * FOE_CALC6_N_COLS
+TURN_CALC6_MAX_BYTES: Final = DIR_STRIDE * WORD + WORD * TURN_CALC6_MAX_ROWS * TURN_CALC6_N_COLS
+CALC6_MAX_BYTES: Final = FOE_CALC6_MAX_BYTES + TURN_CALC6_MAX_BYTES
+MAX_FRAME_BYTES_CALC6: Final = MAX_FRAME_BYTES_CALC5 + CALC6_MAX_BYTES
+
 # Actions canonical order key columns (schema 5.13).
 ACTION_SORT_COLS: Final = (
     ActionCol.VERB,
@@ -1461,6 +1782,31 @@ def _check_constants() -> None:
         PUB_PARENT_MENU_MAX_BYTES,
     ) == (68, 6676, 660, 3092, 2708, 2068)
     assert PUB_V2_MAX_BYTES == 15272
+    assert int(G.ACT_DOMINION) == 62 and int(G.ACT_DOMINION_FLAGS) == 63
+    assert int(ActDominion.NONE) == 0 and int(ActDominion.UNKNOWN) == 13 and len(ActDominion) == 14
+    assert int(ResetFlag.CALC5_TRUTH) == (1 << 25) == 33554432 == int(RESET_FLAGS_CALC5_ALL)
+    assert [int(m) for m in PotCalcCol] == list(range(17)) and POT_CALC_N_COLS == 17
+    assert [int(m) for m in CardXCalcCol] == list(range(8)) and CARD_X_CALC_N_COLS == 8
+    assert [int(m) for m in FoeCalc5Col] == list(range(11)) and FOE_CALC5_N_COLS == 11
+    assert CALC5_TABLES == (27, 28, 29) and CALC5_N_COLS == (17, 8, 11) and CALC5_MAX_ROWS == (48, 64, 32)
+    assert (POT_CALC_MAX_BYTES, CARD_X_CALC_MAX_BYTES, FOE_CALC5_MAX_BYTES) == (3284, 2068, 1428)
+    assert CALC5_MAX_BYTES == 6780 and MAX_FRAME_BYTES_CALC5 == MAX_FRAME_BYTES_PUBLIC_V2 + 6780
+    assert int(ResetFlag.CALC6_TRUTH) == (1 << 26) == 67108864 == int(RESET_FLAGS_CALC6_ALL)
+    assert [int(m) for m in FoeCalc6Col] == list(range(14)) and FOE_CALC6_N_COLS == 14
+    assert [int(m) for m in TurnCalc6Col] == list(range(20)) and TURN_CALC6_N_COLS == 20
+    assert CALC6_TABLES == (30, 31) and CALC6_N_COLS == (14, 20) and CALC6_MAX_ROWS == (32, 4)
+    assert (FOE_CALC6_MAX_BYTES, TURN_CALC6_MAX_BYTES) == (1812, 340)
+    assert CALC6_MAX_BYTES == 2152 and MAX_FRAME_BYTES_CALC6 == MAX_FRAME_BYTES_CALC5 + 2152
+    assert FOE_CALC6_FLAG_VALID_MASK == 0xFFFF and TURN_CALC6_FLAG_VALID_MASK == 0x7FFF
+    assert int(OrbKind6.NONE) == 0 and int(OrbKind6.GLASS) == 5 and len(OrbKind6) == 6
+    assert int(SurroundedFacing6.NONE) == 0 and int(SurroundedFacing6.LEFT) == 2 and len(SurroundedFacing6) == 3
+    assert max(int(f) for f in HandFlag) == (1 << 3)
+    assert (
+        int(Calc6HandFlag.ORB_LETHAL_FIRST_STEP) == 16
+        and int(Calc6HandFlag.ORB_OVERFLOWS_DARK_NONLETHAL) == 32
+        and int(Calc6HandFlag.ORB_PROTECTS_DARK) == 64
+        and int(Calc6HandFlag.ORB_LOOP_SLOT0_UPGRADE) == 128
+    )
     assert all(int(ForecastCol[c.name]) == int(c) for c in IntentCol)  # cols 0-9 mirror INTENTS
     assert len(set(VOCAB_CATEGORIES)) == len(VOCAB_CATEGORIES)
     for cat in (*VOCAB_COLUMNS.values(), *GLOBAL_VOCAB.values(), *CREATURE_MODEL_VOCAB.values(),

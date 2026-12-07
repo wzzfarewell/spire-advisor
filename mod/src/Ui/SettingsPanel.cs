@@ -8,6 +8,24 @@ using SpireAdvisor.Net;
 
 namespace SpireAdvisor.Ui;
 
+public readonly struct ModelOption
+{
+    public readonly string Id;
+    public readonly string File;
+    public readonly string Character;
+    public readonly bool Active;
+    public readonly bool Failed;
+
+    public ModelOption(string file, string character, bool active, bool failed, string? id = null)
+    {
+        Id = string.IsNullOrEmpty(id) ? file : id;
+        File = file;
+        Character = character;
+        Active = active;
+        Failed = failed;
+    }
+}
+
 /// <summary>
 /// In-game Settings overlay (Layer 95, toggled via HUD header button or F11, closed via Esc/F11).
 /// Uses ONLY plain Godot engine nodes (no custom Node subclasses) styled identically to <see cref="Hud"/>.
@@ -26,6 +44,19 @@ public sealed class SettingsPanel
     private readonly PanelContainer _panel;
     private readonly ScrollContainer _scroll;
     private readonly Label _statusLabel;
+    private readonly Label _modelInfoLabel;
+    private readonly Label _modelWarnLabel;
+    private readonly Label _modelEmptyLabel;
+    private readonly VBoxContainer _modelListBox;
+    private readonly List<Button> _modelBtns = new List<Button>();
+    private readonly List<string> _modelTargets = new List<string>();
+    private string _modelUiSig = "";
+    private readonly StyleBoxFlat _modelAutoActiveStyle;
+    private readonly StyleBoxFlat _modelManualActiveStyle;
+    private readonly StyleBoxFlat _modelMismatchActiveStyle;
+    private readonly StyleBoxFlat _modelIdleStyle;
+    private readonly StyleBoxFlat _modelHoverStyle;
+    private readonly StyleBoxFlat _modelFailedStyle;
     private readonly float _scale;
 
     private readonly List<Action> _refreshers = new List<Action>();
@@ -52,6 +83,12 @@ public sealed class SettingsPanel
 
     /// <summary>Invoked when the settings overlay closes so the advisor loop can immediately refresh UI highlights.</summary>
     public Action? Closed;
+
+    /// <summary>Invoked when the user clicks "Auto" or a specific .pt model in Settings.</summary>
+    public Action<string>? SelectModelRequested;
+
+    /// <summary>Invoked when Settings opens or the user clicks Refresh to hot-scan models/.</summary>
+    public Action? RefreshModelsRequested;
 
     public bool Visible => _layer.Visible;
 
@@ -164,6 +201,43 @@ public sealed class SettingsPanel
         body.AddThemeConstantOverride("separation", (int)(6 * _scale));
         _scroll.AddChild(body);
 
+        // ---- Section 0: Model Selection (Auto / Manual) ----
+        _modelAutoActiveStyle = MakeStyle(new Color(Hud.Good, 0.20f), new Color(Hud.Good, 0.82f), 6, 8, 4);
+        _modelManualActiveStyle = MakeStyle(new Color(Hud.Gold, 0.22f), new Color(Hud.Gold, 0.90f), 6, 8, 4);
+        _modelMismatchActiveStyle = MakeStyle(new Color(Hud.Bad, 0.20f), new Color(Hud.Bad, 0.85f), 6, 8, 4);
+        _modelIdleStyle = MakeStyle(new Color(1f, 1f, 1f, 0.05f), new Color(Hud.GoldDim, 0.40f), 6, 8, 4);
+        _modelHoverStyle = MakeStyle(new Color(Hud.Gold, 0.16f), new Color(Hud.Gold, 0.78f), 6, 8, 4);
+        _modelFailedStyle = MakeStyle(new Color(Hud.Bad, 0.10f), new Color(Hud.Bad, 0.45f), 6, 8, 4);
+
+        AddSectionHeader(body, zh ? "模型选择（自动按角色 / 手动指定）" : "Model Selection (Auto / Manual)");
+
+        HBoxContainer modelHeadRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        modelHeadRow.AddThemeConstantOverride("separation", (int)(6 * _scale));
+        body.AddChild(modelHeadRow);
+
+        _modelInfoLabel = MakeLabel(modelHeadRow, zh ? "当前模型: 读取中…" : "Active model: loading…", 12, Hud.Cream);
+        _modelInfoLabel.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _modelInfoLabel.ClipText = true;
+        _modelInfoLabel.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+
+        Button refreshModelsBtn = MakeButton(modelHeadRow, zh ? "🔄 刷新列表" : "🔄 Refresh", 12, new Color(1f, 1f, 1f, 0.06f), new Color(Hud.GoldDim, 0.60f), Hud.Cream);
+        refreshModelsBtn.Pressed += () => RefreshModelsRequested?.Invoke();
+
+        _modelWarnLabel = MakeLabel(body, "", 12, Hud.Mid, bold: true);
+        _modelWarnLabel.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _modelWarnLabel.Visible = false;
+
+        _modelListBox = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _modelListBox.AddThemeConstantOverride("separation", (int)(4 * _scale));
+        body.AddChild(_modelListBox);
+
+        _modelEmptyLabel = MakeLabel(body, zh ? "模型目录暂无 .pt 文件，请放入权重后点击「刷新列表」" : "No .pt files found; add weights and click Refresh", 12, Hud.Muted);
+        _modelEmptyLabel.Visible = false;
+
         // ---- Section 1: Quick Toggles ----
         AddSectionHeader(body, zh ? "功能开关" : "Feature Toggles");
         HBoxContainer toggleRow1 = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -193,6 +267,10 @@ public sealed class SettingsPanel
         AddTogglePill(toggleRow2, zh ? "自动运行时后台保活" : "Background Keep-Alive",
             () => _cfg.BackgroundKeepAlive,
             v => { _cfg.BackgroundKeepAlive = v; NotifyChanged(immediateSave: true); });
+
+        AddTogglePill(toggleRow2, zh ? "顶栏实时胜率" : "Top-Bar Win Rate",
+            () => _cfg.ShowTopbarWinrate,
+            v => { _cfg.ShowTopbarWinrate = v; NotifyChanged(immediateSave: true); });
 
         if (_server != null)
         {
@@ -371,10 +449,166 @@ public sealed class SettingsPanel
     public void Show()
     {
         RefreshFromConfig();
+        RefreshModelsRequested?.Invoke();
         FitToViewport();
         _layer.Visible = true;
         BindEsc();
         _panel.GrabFocus();
+    }
+
+    public void SetModelState(
+        IReadOnlyList<ModelOption> models,
+        string selectionMode,
+        string selectedModel,
+        string activeModelFile,
+        string activeModelChar,
+        string runChar,
+        bool switching,
+        string? warningText,
+        bool warningSevere)
+    {
+        bool zh = Labels.Chinese;
+        bool isAuto = !string.Equals(selectionMode, "manual", StringComparison.OrdinalIgnoreCase);
+
+        if (switching)
+        {
+            _modelInfoLabel.Text = zh ? "⏳ 正在切换并加载模型，请稍候…" : "⏳ Switching & loading model…";
+            _modelInfoLabel.AddThemeColorOverride("font_color", Hud.Mid);
+        }
+        else if (!string.IsNullOrEmpty(activeModelFile))
+        {
+            string charTag = string.IsNullOrEmpty(activeModelChar)
+                ? (zh ? "未识别角色" : "Unknown role")
+                : Labels.CharacterName(activeModelChar);
+            string modeTag = isAuto ? (zh ? "自动匹配" : "Auto") : (zh ? "手动固定" : "Manual");
+            _modelInfoLabel.Text = zh
+                ? $"当前: {activeModelFile} [{charTag}] · {modeTag}"
+                : $"Active: {activeModelFile} [{charTag}] · {modeTag}";
+            _modelInfoLabel.AddThemeColorOverride("font_color", isAuto ? Hud.Good : Hud.Gold);
+        }
+        else
+        {
+            _modelInfoLabel.Text = zh ? "当前: 未连接推理服务" : "Active: server not connected";
+            _modelInfoLabel.AddThemeColorOverride("font_color", Hud.Muted);
+        }
+
+        bool hasWarn = !string.IsNullOrEmpty(warningText);
+        _modelWarnLabel.Visible = hasWarn;
+        if (hasWarn)
+        {
+            _modelWarnLabel.Text = warningText!;
+            _modelWarnLabel.AddThemeColorOverride("font_color", warningSevere ? Hud.Bad : Hud.Mid);
+        }
+
+        System.Text.StringBuilder sig = new System.Text.StringBuilder(256);
+        sig.Append(isAuto ? 'A' : 'M').Append('|').Append(selectedModel).Append('|').Append(activeModelFile).Append('|').Append(runChar).Append('|').Append(switching ? '1' : '0');
+        for (int i = 0; i < models.Count; i++)
+        {
+            sig.Append('|').Append(models[i].Id).Append(':').Append(models[i].File).Append(':').Append(models[i].Character).Append(':').Append(models[i].Active ? '1' : '0').Append(models[i].Failed ? 'F' : 'O');
+        }
+        string sigStr = sig.ToString();
+        if (sigStr == _modelUiSig)
+        {
+            return;
+        }
+        _modelUiSig = sigStr;
+
+        int totalRows = 1 + models.Count;
+        while (_modelBtns.Count < totalRows)
+        {
+            int idx = _modelBtns.Count;
+            Button b = MakeButton(_modelListBox, "", 12, new Color(1f, 1f, 1f, 0.05f), new Color(Hud.GoldDim, 0.40f), Hud.Cream);
+            b.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+            b.Alignment = HorizontalAlignment.Left;
+            b.ClipText = true;
+            b.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+            b.Pressed += () =>
+            {
+                if (_suppressCallbacks || idx < 0 || idx >= _modelTargets.Count) return;
+                string target = _modelTargets[idx];
+                _cfg.SelectedModel = target;
+                NotifyChanged(immediateSave: true);
+                SelectModelRequested?.Invoke(target);
+            };
+            _modelBtns.Add(b);
+        }
+        _modelTargets.Clear();
+
+        // Row 0: Auto mode
+        Button autoBtn = _modelBtns[0];
+        autoBtn.Visible = true;
+        autoBtn.Disabled = switching;
+        _modelTargets.Add("auto");
+        autoBtn.Text = isAuto
+            ? (zh ? "★ 自动按角色匹配 (Auto)  ● 当前启用" : "★ Auto-Match by Character (Auto)  ● Active")
+            : (zh ? "☆ 切换回自动按角色匹配 (Auto)" : "☆ Switch to Auto-Match by Character (Auto)");
+        autoBtn.AddThemeColorOverride("font_color", isAuto ? Hud.Good : Hud.Cream);
+        autoBtn.AddThemeStyleboxOverride("normal", isAuto ? _modelAutoActiveStyle : _modelIdleStyle);
+        autoBtn.AddThemeStyleboxOverride("hover", _modelHoverStyle);
+        autoBtn.AddThemeStyleboxOverride("pressed", _modelHoverStyle);
+
+        // Rows 1..N: Individual .pt checkpoints
+        for (int i = 0; i < models.Count; i++)
+        {
+            ModelOption m = models[i];
+            Button btn = _modelBtns[i + 1];
+            btn.Visible = true;
+            btn.Disabled = switching;
+            _modelTargets.Add(m.Id);
+
+            bool isPinnedHere = !isAuto && (string.Equals(selectedModel, m.Id, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(selectedModel, m.File, StringComparison.OrdinalIgnoreCase));
+            bool isMismatchActive = m.Active && !string.IsNullOrEmpty(runChar) && !string.IsNullOrEmpty(m.Character)
+                && !string.Equals(runChar, m.Character, StringComparison.OrdinalIgnoreCase);
+
+            string roleTag = string.IsNullOrEmpty(m.Character)
+                ? (zh ? "[未识别]" : "[?]")
+                : "[" + Labels.CharacterName(m.Character) + "]";
+            string prefix = m.Active ? "▶ " : "   ";
+            string suffix = m.Failed
+                ? (zh ? "  [加载失败]" : "  [Failed]")
+                : isPinnedHere
+                    ? (zh ? "  [已手动固定]" : "  [Pinned]")
+                    : m.Active
+                        ? (zh ? "  [当前运行]" : "  [Active]")
+                        : "";
+            string displayName = string.Equals(m.Id, m.File, StringComparison.Ordinal) ? m.File : m.Id;
+            btn.Text = $"{prefix}{roleTag} {displayName}{suffix}";
+
+            if (m.Failed)
+            {
+                btn.AddThemeColorOverride("font_color", Hud.Bad);
+                btn.AddThemeStyleboxOverride("normal", _modelFailedStyle);
+            }
+            else if (isMismatchActive)
+            {
+                btn.AddThemeColorOverride("font_color", Hud.Bad);
+                btn.AddThemeStyleboxOverride("normal", _modelMismatchActiveStyle);
+            }
+            else if (isPinnedHere)
+            {
+                btn.AddThemeColorOverride("font_color", Hud.Gold);
+                btn.AddThemeStyleboxOverride("normal", _modelManualActiveStyle);
+            }
+            else if (m.Active)
+            {
+                btn.AddThemeColorOverride("font_color", Hud.Good);
+                btn.AddThemeStyleboxOverride("normal", _modelAutoActiveStyle);
+            }
+            else
+            {
+                btn.AddThemeColorOverride("font_color", Hud.Cream);
+                btn.AddThemeStyleboxOverride("normal", _modelIdleStyle);
+            }
+            btn.AddThemeStyleboxOverride("hover", _modelHoverStyle);
+            btn.AddThemeStyleboxOverride("pressed", _modelHoverStyle);
+        }
+
+        for (int i = totalRows; i < _modelBtns.Count; i++)
+        {
+            _modelBtns[i].Visible = false;
+        }
+        _modelEmptyLabel.Visible = models.Count == 0;
     }
 
     public void Hide() => Hide(fromEsc: false);
@@ -765,6 +999,7 @@ public sealed class SettingsPanel
         _cfg.ResetSettingsToDefaults();
         RefreshFromConfig();
         NotifyChanged(immediateSave: true);
+        SelectModelRequested?.Invoke(_cfg.SelectedModel);
         _statusLabel.Text = Labels.Chinese ? "✓ 已恢复默认设置并保存" : "✓ Defaults restored & saved";
         _statusLabel.AddThemeColorOverride("font_color", Hud.Good);
         _savedToastUntilMs = _lastTickMs + 2400;

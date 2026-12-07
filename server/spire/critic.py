@@ -225,6 +225,13 @@ def _groups(params: list[nn.Parameter], no_decay: set[int], weight_decay: float)
     return [g for g in groups if g["params"]]
 
 
+def _is_depth_block_param(name: str, depth_blocks_start: int) -> bool:
+    if depth_blocks_start <= 0 or not name.startswith("blocks."):
+        return False
+    parts = name.split(".", 2)
+    return len(parts) >= 2 and parts[1].isdigit() and int(parts[1]) >= depth_blocks_start
+
+
 def optimizer_groups(
     net: nn.Module,
     weight_decay: float,
@@ -233,12 +240,23 @@ def optimizer_groups(
     fool_mech_lr_mult: float = 1.0,
     crystal_mech_lr_mult: float = 1.0,
     class_deck_mech_lr_mult: float = 1.0,
+    combat_tactical_v2_lr_mult: float = 1.0,
+    pile_forecast_v1_lr_mult: float = 5.0,
+    calc5_inputs_lr_mult: float = 5.0,
+    calc6_inputs_lr_mult: float = 5.0,
+    macro_obs_v1_lr_mult: float = 5.0,
+    crystal_mech_v2_lr_mult: float = 5.0,
+    orb_control_v1_lr_mult: float = 5.0,
+    depth_blocks_start: int = 0,
+    depth_blocks_lr_mult: float = 1.0,
 ) -> list[dict[str, Any]]:
     """AdamW groups of a critic network (notes/critic/contract.md 4.3): the trunk's groups are exactly
     ``learner._param_groups`` of the network without the tower (same parameters, same order, same settings), then
     the tower's decay / no-decay groups by the same rule, tagged ``critic: True`` with ``lr = critic_lr``,
-    followed by dedicated ``public_inputs_v2``, ``fool_mech``, ``crystal_mech``, and ``class_deck_mech``
-    decay / no-decay groups when present."""
+    followed by dedicated ``public_inputs_v2``, ``fool_mech``, ``crystal_mech`` (``weight_decay=0.0``),
+    ``class_deck_mech``, ``combat_tactical_v2``, ``pile_forecast_v1``, ``calc5_inputs``, ``calc6_inputs``,
+    ``macro_obs_v1``, ``crystal_mech_v2`` (``weight_decay=0.0``), ``orb_control_v1``, and optional
+    ``depth_blocks`` (``blocks.{depth_blocks_start..}``) groups when present."""
     tower = getattr(net, "critic")
     assert isinstance(tower, CriticTower), "optimizer_groups needs a network with the critic tower"
     no_decay: set[int] = set()
@@ -251,6 +269,14 @@ def optimizer_groups(
     fm: list[nn.Parameter] = []
     cm: list[nn.Parameter] = []
     cdm: list[nn.Parameter] = []
+    ct2: list[nn.Parameter] = []
+    pf1: list[nn.Parameter] = []
+    c5: list[nn.Parameter] = []
+    c6: list[nn.Parameter] = []
+    mo1: list[nn.Parameter] = []
+    cm2: list[nn.Parameter] = []
+    oc1: list[nn.Parameter] = []
+    db: list[nn.Parameter] = []
     for name, p in net.named_parameters():
         if id(p) in mine:
             continue
@@ -262,6 +288,22 @@ def optimizer_groups(
             cm.append(p)
         elif name.startswith("class_deck_mech."):
             cdm.append(p)
+        elif name.startswith("combat_tactical_v2."):
+            ct2.append(p)
+        elif name.startswith("pile_forecast_v1."):
+            pf1.append(p)
+        elif name.startswith("calc5_inputs."):
+            c5.append(p)
+        elif name.startswith("calc6_inputs."):
+            c6.append(p)
+        elif name.startswith("macro_obs_v1."):
+            mo1.append(p)
+        elif name.startswith("crystal_mech_v2."):
+            cm2.append(p)
+        elif name.startswith("orb_control_v1."):
+            oc1.append(p)
+        elif _is_depth_block_param(name, depth_blocks_start):
+            db.append(p)
         else:
             trunk.append(p)
     assert public_inputs_v2_lr_mult == 1.0 or bool(pv2), (
@@ -276,6 +318,33 @@ def optimizer_groups(
     assert class_deck_mech_lr_mult == 1.0 or bool(cdm), (
         f"ppo.class_deck_mech_lr_mult={class_deck_mech_lr_mult} requires model.class_deck_mech = True"
     )
+    assert combat_tactical_v2_lr_mult == 1.0 or bool(ct2), (
+        f"ppo.combat_tactical_v2_lr_mult={combat_tactical_v2_lr_mult} requires model.combat_tactical_v2 = True"
+    )
+    assert pile_forecast_v1_lr_mult in (1.0, 5.0) or bool(pf1), (
+        f"ppo.pile_forecast_v1_lr_mult={pile_forecast_v1_lr_mult} requires model.pile_forecast_v1 = True"
+    )
+    assert calc5_inputs_lr_mult in (1.0, 5.0) or bool(c5), (
+        f"ppo.calc5_inputs_lr_mult={calc5_inputs_lr_mult} requires model.calc5_inputs = True"
+    )
+    assert calc6_inputs_lr_mult in (1.0, 5.0) or bool(c6), (
+        f"ppo.calc6_inputs_lr_mult={calc6_inputs_lr_mult} requires model.calc6_inputs = True"
+    )
+    assert macro_obs_v1_lr_mult in (1.0, 5.0) or bool(mo1), (
+        f"ppo.macro_obs_v1_lr_mult={macro_obs_v1_lr_mult} requires model.macro_obs_v1 = True"
+    )
+    assert crystal_mech_v2_lr_mult in (1.0, 5.0) or bool(cm2), (
+        f"ppo.crystal_mech_v2_lr_mult={crystal_mech_v2_lr_mult} requires model.crystal_mech_v2 = True"
+    )
+    assert orb_control_v1_lr_mult in (1.0, 5.0) or bool(oc1), (
+        f"ppo.orb_control_v1_lr_mult={orb_control_v1_lr_mult} requires model.orb_control_v1 = True"
+    )
+    assert depth_blocks_start == 0 or bool(db), (
+        f"ppo.depth_blocks_start={depth_blocks_start} matched no blocks.{{i}}.* parameters"
+    )
+    assert depth_blocks_start > 0 or depth_blocks_lr_mult == 1.0, (
+        f"ppo.depth_blocks_lr_mult={depth_blocks_lr_mult} requires ppo.depth_blocks_start > 0"
+    )
     crit = [{**g, "lr": critic_lr, "critic": True} for g in _groups(list(tower.parameters()), no_decay, weight_decay)]
     pv2_groups = [
         {**g, "lr_mult": float(public_inputs_v2_lr_mult), "public_inputs_v2": True}
@@ -285,15 +354,64 @@ def optimizer_groups(
         {**g, "lr_mult": float(fool_mech_lr_mult), "fool_mech": True}
         for g in _groups(fm, no_decay, weight_decay)
     ]
+    # Sparse CRYSTAL_SPHERE event (~0.3% of frames): zero weight decay prevents AdamW from decaying
+    # Crystal Sphere weights during the 99.7% of minibatches with zero CRYSTAL frames.
     cm_groups = [
         {**g, "lr_mult": float(crystal_mech_lr_mult), "crystal_mech": True}
-        for g in _groups(cm, no_decay, weight_decay)
+        for g in _groups(cm, no_decay, 0.0)
     ]
     cdm_groups = [
         {**g, "lr_mult": float(class_deck_mech_lr_mult), "class_deck_mech": True}
         for g in _groups(cdm, no_decay, weight_decay)
     ]
-    return _groups(trunk, no_decay, weight_decay) + crit + pv2_groups + fm_groups + cm_groups + cdm_groups
+    ct2_groups = [
+        {**g, "lr_mult": float(combat_tactical_v2_lr_mult), "combat_tactical_v2": True}
+        for g in _groups(ct2, no_decay, weight_decay)
+    ]
+    pf1_groups = [
+        {**g, "lr_mult": float(pile_forecast_v1_lr_mult), "pile_forecast_v1": True}
+        for g in _groups(pf1, no_decay, weight_decay)
+    ]
+    c5_groups = [
+        {**g, "lr_mult": float(calc5_inputs_lr_mult), "calc5_inputs": True}
+        for g in _groups(c5, no_decay, weight_decay)
+    ]
+    c6_groups = [
+        {**g, "lr_mult": float(calc6_inputs_lr_mult), "calc6_inputs": True}
+        for g in _groups(c6, no_decay, weight_decay)
+    ]
+    mo1_groups = [
+        {**g, "lr_mult": float(macro_obs_v1_lr_mult), "macro_obs_v1": True}
+        for g in _groups(mo1, no_decay, weight_decay)
+    ]
+    cm2_groups = [
+        {**g, "lr_mult": float(crystal_mech_v2_lr_mult), "crystal_mech_v2": True}
+        for g in _groups(cm2, no_decay, 0.0)
+    ]
+    oc1_groups = [
+        {**g, "lr_mult": float(orb_control_v1_lr_mult), "orb_control_v1": True}
+        for g in _groups(oc1, no_decay, weight_decay)
+    ]
+    db_groups = [
+        {**g, "lr_mult": float(depth_blocks_lr_mult), "depth_blocks": True, "depth_blocks_start": int(depth_blocks_start)}
+        for g in _groups(db, no_decay, weight_decay)
+    ]
+    return (
+        _groups(trunk, no_decay, weight_decay)
+        + crit
+        + pv2_groups
+        + fm_groups
+        + cm_groups
+        + cdm_groups
+        + ct2_groups
+        + pf1_groups
+        + c5_groups
+        + c6_groups
+        + mo1_groups
+        + cm2_groups
+        + oc1_groups
+        + db_groups
+    )
 
 
 def tower_parameters(net: nn.Module) -> set[int]:
