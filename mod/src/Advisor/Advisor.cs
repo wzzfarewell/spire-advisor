@@ -479,7 +479,7 @@ public sealed class AdvisorLoop : IDisposable
         return "";
     }
 
-    private void ApplyModelMetaFromReply(JsonObject reply, bool isFullHello)
+    private bool ApplyModelMetaFromReply(JsonObject reply, bool isFullHello)
     {
         var previousIdentity = (_liveModelFile, _liveModelName, _liveModelVersion);
         if (reply["model"] is JsonObject mo)
@@ -508,10 +508,10 @@ public sealed class AdvisorLoop : IDisposable
         {
             _liveModelFile = mfStr;
         }
-        if (previousIdentity != (_liveModelFile, _liveModelName, _liveModelVersion))
+        bool modelChanged = previousIdentity != (_liveModelFile, _liveModelName, _liveModelVersion);
+        if (modelChanged)
         {
-            _runPwin = null;
-            _topBarWinRate.SetWinRate(null);
+            InvalidateModelAdvice();
         }
         if (reply.ContainsKey("model_character"))
         {
@@ -570,6 +570,22 @@ public sealed class AdvisorLoop : IDisposable
                 }
             }
         }
+        return modelChanged;
+    }
+
+    private void InvalidateModelAdvice()
+    {
+        AskDecision = null;
+        _reply = null;
+        _shownSerial = -1;
+        _lastHash = 0;
+        _nextScan = 0;
+        _runPwin = null;
+        _topBarWinRate.SetWinRate(null);
+        _hud.SetMetrics(null, null, null, null, null);
+        _ranked.Clear();
+        _lastMarked = -1;
+        _marks.Clear();
     }
 
     private void PollControlReplies()
@@ -602,9 +618,11 @@ public sealed class AdvisorLoop : IDisposable
             string op = (string?)reply["op"] ?? "";
             bool selectedModel = op == "select_model" || cserial == _pendingSelectSerial;
             bool currentModelReply = order >= _lastModelReplyOrder;
-            if (currentModelReply)
+            bool modelChanged = currentModelReply && ApplyModelMetaFromReply(reply, isFullHello: selectedModel);
+            if (modelChanged || (selectedModel && currentModelReply))
             {
-                ApplyModelMetaFromReply(reply, isFullHello: selectedModel);
+                // A model discovered by list_models also supersedes older inference replies.
+                _lastModelReplyOrder = order;
             }
             if (selectedModel && cserial == _pendingSelectSerial)
             {
@@ -613,8 +631,6 @@ public sealed class AdvisorLoop : IDisposable
             }
             if (selectedModel && currentModelReply)
             {
-                // Control and inference replies have separate mailboxes. Use their shared wire order.
-                _lastModelReplyOrder = order;
                 _serverError = "";
                 _rfMismatchStreak = 0;
                 _lastMismatchRf = 0;
@@ -630,10 +646,10 @@ public sealed class AdvisorLoop : IDisposable
                 {
                     _skipNextStepIncrement = true;
                 }
-                _lastHash = 0;
-                _reply = null;
-                _runPwin = null;
-                _topBarWinRate.SetWinRate(null);
+                if (!modelChanged)
+                {
+                    InvalidateModelAdvice();
+                }
                 _askedOpen = false;
                 _prevAction = -1;
                 _prevActionStep = -1;
