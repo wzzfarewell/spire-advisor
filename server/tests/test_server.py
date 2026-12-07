@@ -1553,7 +1553,8 @@ class TestMultiplayerHistory(unittest.TestCase):
         game = "multiplayer-history"
         model = engine.model
 
-        def send(step: int, prev_step: int = -1, prev_action: int = -1) -> dict:
+        def send(step: int, prev_step: int = -1, prev_action: int = -1,
+                 frame_reset_flags: int | None = None) -> dict:
             frame = _pack_obs_frame(
                 vocab_hash=model.vocab.hash,
                 catalog_hash=model.catalog.hash,
@@ -1564,6 +1565,7 @@ class TestMultiplayerHistory(unittest.TestCase):
             return engine.handle_request({
                 "op": "infer", "id": step, "game": game,
                 "prev_step": prev_step, "prev_action": prev_action,
+                "frame_reset_flags": frame_reset_flags,
             }, frame)
 
         self.assertTrue(send(1)["ok"])
@@ -1580,7 +1582,13 @@ class TestMultiplayerHistory(unittest.TestCase):
         self.assertIs(engine.games[game].history, history)
         self.assertEqual(history.stats[action_count], 1)
 
-        self.assertTrue(send(5, prev_step=4, prev_action=0)["ok"])
+        # Different flag sets can produce the same table count. Reject the stale frame
+        # before it changes history, and accept the same step when re-encoded correctly.
+        mismatch = send(5, prev_step=4, prev_action=0, frame_reset_flags=model.reset_flags ^ (1 << 5))
+        self.assertEqual(mismatch["error"], "reset_flags_mismatch")
+        self.assertEqual(mismatch["reset_flags"], model.reset_flags)
+        self.assertEqual(engine.games[game].history.stats[action_count], 1)
+        self.assertTrue(send(5, prev_step=4, prev_action=0, frame_reset_flags=model.reset_flags)["ok"])
         self.assertEqual(engine.games[game].history.stats[action_count], 2)
 
 

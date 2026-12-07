@@ -72,6 +72,7 @@ public sealed class AdvisorLoop : IDisposable
     private bool _skipNextStepIncrement;
     private long _serial;
     private long _shownSerial = -1;
+    private long _lastModelReplyOrder;
     private readonly List<LegalAction> _shownActions = new List<LegalAction>();
     private readonly List<string> _shownLabels = new List<string>();
     private DecisionKind _shownKind;
@@ -569,7 +570,7 @@ public sealed class AdvisorLoop : IDisposable
     {
         while (true)
         {
-            JsonObject? reply = _client.TakeControlReply(out long cserial);
+            JsonObject? reply = _client.TakeControlReply(out long cserial, out long order);
             if (reply == null)
             {
                 return;
@@ -593,11 +594,21 @@ public sealed class AdvisorLoop : IDisposable
                 continue;
             }
             string op = (string?)reply["op"] ?? "";
-            ApplyModelMetaFromReply(reply, isFullHello: op == "select_model");
-            if (op == "select_model" || cserial == _pendingSelectSerial)
+            bool selectedModel = op == "select_model" || cserial == _pendingSelectSerial;
+            bool currentModelReply = order >= _lastModelReplyOrder;
+            if (currentModelReply)
+            {
+                ApplyModelMetaFromReply(reply, isFullHello: selectedModel);
+            }
+            if (selectedModel && cserial == _pendingSelectSerial)
             {
                 _modelSwitching = false;
                 _modelSwitchError = "";
+            }
+            if (selectedModel && currentModelReply)
+            {
+                // Control and inference replies have separate mailboxes. Use their shared wire order.
+                _lastModelReplyOrder = order;
                 _serverError = "";
                 _rfMismatchStreak = 0;
                 _lastMismatchRf = 0;
@@ -985,6 +996,7 @@ public sealed class AdvisorLoop : IDisposable
         req.Header["op"] = "infer";
         req.Header["id"] = _serial;
         req.Header["game"] = _session + "-" + episode;
+        req.Header["frame_reset_flags"] = _frames.CurrentResetFlags;
         if (multiplayer)
         {
             req.Header["prev_step"] = _prevActionStep;
@@ -1216,8 +1228,8 @@ public sealed class AdvisorLoop : IDisposable
 
     private void PollReply()
     {
-        JsonObject? reply = _client.TakeReply(out long serial, out int episode);
-        if (reply == null)
+        JsonObject? reply = _client.TakeReply(out long serial, out int episode, out long order);
+        if (reply == null || order < _lastModelReplyOrder)
         {
             return;
         }
@@ -1225,28 +1237,33 @@ public sealed class AdvisorLoop : IDisposable
         bool multiplayer = Scanner.IsMultiplayerRun(activeRun);
         bool currentEpisode = activeRun != null && episode == _scanner.Episode
             && ReferenceEquals(activeRun, _scanner.Context?.Run);
-        bool currentReply = serial == _serial && currentEpisode;
-        bool flagsMismatch = string.Equals((string?)reply["error"], "reset_flags_mismatch", StringComparison.Ordinal);
-        if (currentEpisode)
+        if (!currentEpisode)
         {
+            return;
+        }
+        bool currentReply = serial == _serial;
+        bool ok = reply["ok"]?.GetValue<bool>() == true;
+        bool flagsMismatch = string.Equals((string?)reply["error"], "reset_flags_mismatch", StringComparison.Ordinal);
+        // The server can switch models while answering a frame that a newer decision has superseded.
+        if (ok || flagsMismatch)
+        {
+            _lastModelReplyOrder = order;
             ApplyModelMetaFromReply(reply, isFullHello: false);
         }
-        // Configuration belongs to the episode, while action rows belong to one decision.
-        if ((currentReply || (currentEpisode && flagsMismatch))
-            && reply["reset_flags"] is JsonValue rfv && rfv.TryGetValue(out int rf))
+        if ((ok || flagsMismatch) && reply["reset_flags"] is JsonValue rfv && rfv.TryGetValue(out int rf))
         {
             bool changed = ApplyResetFlags(rf);
             if (changed || (flagsMismatch && currentReply))
             {
                 _serverError = "";
-                if (changed && multiplayer)
-                {
-                    ClearMultiplayerDecision();
-                    _runPwin = null;
-                    _topBarWinRate.SetWinRate(null);
-                }
                 if (changed)
                 {
+                    if (multiplayer)
+                    {
+                        ClearMultiplayerDecision();
+                    }
+                    _runPwin = null;
+                    _topBarWinRate.SetWinRate(null);
                     _rfMismatchStreak = 0;
                     _lastMismatchRf = rf;
                 }

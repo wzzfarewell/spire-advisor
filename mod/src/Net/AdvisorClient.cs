@@ -45,8 +45,10 @@ public sealed class AdvisorClient : IDisposable
     private JsonObject? _reply;
     private long _replySerial;
     private int _replyEpisode;
+    private long _replyOrder;
+    private long _responseOrder;
     private readonly Queue<Request> _controlQueue = new Queue<Request>();
-    private readonly Queue<(long Serial, JsonObject Reply)> _controlReplies = new Queue<(long, JsonObject)>();
+    private readonly Queue<(long Serial, long Order, JsonObject Reply)> _controlReplies = new Queue<(long, long, JsonObject)>();
     private volatile JsonObject? _hello;
     private int _connectGeneration;
     private volatile bool _stop;
@@ -156,30 +158,33 @@ public sealed class AdvisorClient : IDisposable
     }
 
     /// <summary>The newest reply not taken yet, with the serial of its request.</summary>
-    public JsonObject? TakeReply(out long serial, out int episode)
+    public JsonObject? TakeReply(out long serial, out int episode, out long order)
     {
         lock (_lock)
         {
             JsonObject? r = _reply;
             serial = _replySerial;
             episode = _replyEpisode;
+            order = _replyOrder;
             _reply = null;
             return r;
         }
     }
 
     /// <summary>Dequeues the next control reply (list_models / select_model), or null when empty.</summary>
-    public JsonObject? TakeControlReply(out long serial)
+    public JsonObject? TakeControlReply(out long serial, out long order)
     {
         lock (_lock)
         {
             if (_controlReplies.Count == 0)
             {
                 serial = 0;
+                order = 0;
                 return null;
             }
             var item = _controlReplies.Dequeue();
             serial = item.Serial;
+            order = item.Order;
             return item.Reply;
         }
     }
@@ -294,15 +299,17 @@ public sealed class AdvisorClient : IDisposable
                         lock (_lock)
                         {
                             _inFlightEpisode = -1;
+                            long order = ++_responseOrder;
                             if (isControl)
                             {
-                                _controlReplies.Enqueue((r.Serial, reply));
+                                _controlReplies.Enqueue((r.Serial, order, reply));
                             }
                             else if (ReferenceEquals(_activeTcp, tcp) && r.Episode > _finishedEpisode)
                             {
                                 _reply = reply;
                                 _replySerial = r.Serial;
                                 _replyEpisode = r.Episode;
+                                _replyOrder = order;
                             }
                         }
                     }

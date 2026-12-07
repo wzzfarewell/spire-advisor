@@ -1651,6 +1651,7 @@ class AdvisorEngine:
         prev_action: int = -1,
         peek: bool = False,
         prev_step: int | None = None,
+        frame_reset_flags: int | None = None,
     ) -> dict[str, Any]:
         if isinstance(req_id, bool) or not isinstance(req_id, int):
             raise ValueError(f"'id' must be an int, got {req_id!r}")
@@ -1662,6 +1663,8 @@ class AdvisorEngine:
             raise ValueError(f"'peek' must be a bool, got {peek!r}")
         if prev_step is not None and (type(prev_step) is not int or prev_step < -1):
             raise ValueError("'prev_step' must be a nonnegative source step or -1 for a refresh")
+        if frame_reset_flags is not None and (type(frame_reset_flags) is not int or frame_reset_flags <= 0):
+            raise ValueError("'frame_reset_flags' must be a positive integer")
         if not frame_bytes:
             raise ValueError("empty OBS frame payload")
 
@@ -1697,7 +1700,9 @@ class AdvisorEngine:
                 self.last_auto_switch_error = None
 
             hdr_ntab = int(frame.header[8])  # H.N_TABLES
-            if hdr_ntab not in m.allowed_n_tables:
+            if hdr_ntab not in m.allowed_n_tables or (
+                frame_reset_flags is not None and frame_reset_flags != m.reset_flags
+            ):
                 return {
                     "ok": False,
                     "id": req_id,
@@ -2029,6 +2034,7 @@ class AdvisorEngine:
                 prev_action=header.get("prev_action", -1),
                 peek=header.get("peek", False),
                 prev_step=header.get("prev_step"),
+                frame_reset_flags=header.get("frame_reset_flags"),
             )
         if op == "list_models":
             if frame_bytes:
