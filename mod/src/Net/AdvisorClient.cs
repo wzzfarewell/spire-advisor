@@ -223,8 +223,8 @@ public sealed class AdvisorClient : IDisposable
                         ["client"] = "SpireAdvisor/" + Entry.Version,
                     };
                     JsonObject hello = Exchange(s, helloReq, Array.Empty<byte>());
-                    bool multiplayerHistory = hello["multiplayer_history"] is JsonValue capability
-                        && capability.TryGetValue<bool>(out bool supported) && supported;
+                    bool multiplayerSupported = Supports(hello, "multiplayer_history")
+                        && Supports(hello, "frame_reset_flags_validation");
 
                     // Re-sync solo inference and model controls from Hello. A pending multiplayer
                     // frame can still be the source of a local action and must survive reconnect.
@@ -292,7 +292,7 @@ public sealed class AdvisorClient : IDisposable
                             _wake.WaitOne(250);
                             continue;
                         }
-                        JsonObject reply = r.RequiresMultiplayerHistory && !multiplayerHistory
+                        JsonObject reply = r.RequiresMultiplayerHistory && !multiplayerSupported
                             ? new JsonObject { ["ok"] = false, ["error"] = MultiplayerHistoryUnsupported }
                             : Exchange(s, r.Header, r.Frame);
                         retryOrdered = null;
@@ -350,6 +350,9 @@ public sealed class AdvisorClient : IDisposable
         if (_stop) return;
         try { _reconnectWake.WaitOne(ms); } catch (ObjectDisposedException) { }
     }
+
+    private static bool Supports(JsonObject hello, string capability) =>
+        hello[capability] is JsonValue value && value.TryGetValue<bool>(out bool supported) && supported;
 
     private static JsonObject Exchange(NetworkStream s, JsonObject header, byte[] frame)
     {

@@ -481,6 +481,7 @@ public sealed class AdvisorLoop : IDisposable
 
     private void ApplyModelMetaFromReply(JsonObject reply, bool isFullHello)
     {
+        var previousIdentity = (_liveModelFile, _liveModelName, _liveModelVersion);
         if (reply["model"] is JsonObject mo)
         {
             string? name = (string?)mo["name"];
@@ -506,6 +507,11 @@ public sealed class AdvisorLoop : IDisposable
         if (reply["model_file"] is JsonValue mf && mf.TryGetValue(out string? mfStr) && !string.IsNullOrEmpty(mfStr))
         {
             _liveModelFile = mfStr;
+        }
+        if (previousIdentity != (_liveModelFile, _liveModelName, _liveModelVersion))
+        {
+            _runPwin = null;
+            _topBarWinRate.SetWinRate(null);
         }
         if (reply.ContainsKey("model_character"))
         {

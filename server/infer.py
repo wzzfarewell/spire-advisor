@@ -1459,6 +1459,7 @@ class AdvisorEngine:
                 "ok": True,
                 "server": "advisor/1",
                 "multiplayer_history": True,
+                "frame_reset_flags_validation": True,
                 "server_version": "1.7.4",
                 "reset_flags": int(m.reset_flags),
                 "model": m.summary(),

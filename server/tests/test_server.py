@@ -1549,7 +1549,9 @@ class TestInferAndServerResilience(unittest.TestCase):
 class TestMultiplayerHistory(unittest.TestCase):
     def test_single_action_commit_and_refresh_keep_history(self) -> None:
         engine = _build_tiny_engine(ux_guard=False)
-        self.assertIs(engine.hello()["multiplayer_history"], True)
+        hello = engine.hello()
+        self.assertIs(hello["multiplayer_history"], True)
+        self.assertIs(hello["frame_reset_flags_validation"], True)
         game = "multiplayer-history"
         model = engine.model
 
